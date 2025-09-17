@@ -21,9 +21,12 @@ services:
             COUCHBASE_ADMINISTRATOR_USERNAME: admin
             COUCHBASE_ADMINISTRATOR_PASSWORD: admin1234
             COUCHBASE_BUCKET: default
-            COUCHBASE_RAM_SIZE: 11000
-            COUCHBASE_INDEX_RAM_SIZE: 3000
-            COUCHBASE_FTS_RAM_SIZE: 2000
+            CLUSTER_RAM_SIZE: 8080
+            CLUSTER_INDEX_RAM_SIZE: 512
+            CLUSTER_FTS_RAM_SIZE: 512
+            CLUSTER_ANALYTICS_RAM_SIZE: 1557
+            CLUSTER_EVENTING_RAM_SIZE: 256
+            # total: 10925 MB (my limit)
 
         healthcheck:
             test: ["CMD", "curl", "-f", "http://localhost:8091/ui/index.html"]
