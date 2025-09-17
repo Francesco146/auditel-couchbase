@@ -594,7 +594,11 @@ async def main():
     )
 
     total_time = time.time() - start_time
-    logger.info(f"🎉 Import completed successfully in {total_time:.1f} seconds!")
+    if total_time < 60:
+        time_str = f"{total_time:.2f} seconds"
+    else:
+        time_str = f"{total_time / 60:.2f} minutes"
+    logger.info(f"🎉 Import completed successfully in {time_str}!")
 
 
 # -----------------------------
