@@ -72,8 +72,8 @@ Il servizio è configurato tramite `docker-compose.yml` con i seguenti dettagli:
 1. Clona il repository:
 
    ```bash
-   git clone <repo_url>
-   cd <repo_name>
+   git clone https://github.com/Francesco146/autidel-couchbase
+   cd autidel-couchbase
    ```
 
 2. Avvia i servizi con Docker:
