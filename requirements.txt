@@ -1,0 +1,2 @@
+requests==2.32.5
+couchbase==4.4.0
