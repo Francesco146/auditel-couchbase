@@ -1,0 +1,40 @@
+version: "3.9"
+
+services:
+    couchbase:
+        image: couchbase:enterprise-7.6.7
+        container_name: couchbase
+        hostname: couchbase-node
+
+        ports:
+            - "8091:8091" # admin console + rest api
+            - "8092:8092" # views
+            - "8093:8093" # query (N1QL)
+            - "8094:8094" # full text search
+            - "8095:8095" # analytics
+            - "8096:8096" # eventing
+            - "11210:11210" # data (KV)
+
+        volumes:
+            - couchbase_data:/opt/couchbase/var
+            - couchbase_config:/opt/couchbase/etc/couchbase
+
+        environment:
+            COUCHBASE_ADMINISTRATOR_USERNAME: admin
+            COUCHBASE_ADMINISTRATOR_PASSWORD: admin
+            COUCHBASE_BUCKET: default
+            COUCHBASE_RAM_SIZE: 512
+            COUCHBASE_INDEX_RAM_SIZE: 256
+            COUCHBASE_FTS_RAM_SIZE: 256
+
+        healthcheck:
+            test: ["CMD", "curl", "-f", "http://localhost:8091/ui/index.html"]
+            interval: 30s
+            timeout: 10s
+            retries: 5
+
+        restart: unless-stopped
+
+volumes:
+    couchbase_data:
+    couchbase_config:
