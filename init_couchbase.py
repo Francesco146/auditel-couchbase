@@ -195,6 +195,18 @@ async def create_buckets(cluster):
     await asyncio.sleep(3)
 
 
+def all_buckets_exist(cluster):
+    """Check if all required buckets exist"""
+    mgr = cluster.buckets()
+    try:
+        existing = {b.name for b in mgr.get_all_buckets()}
+        required = {b["name"] for b in buckets_config}
+        return required.issubset(existing)
+    except Exception as e:
+        logger.error(f"❌ Error checking buckets: {e}")
+        return False
+
+
 def read_csv_in_chunks(file_path, chunk_size=CHUNK_SIZE, delimiter=";"):
     """Generator that yields chunks of CSV data"""
     with open(file_path, newline="", encoding="utf-8") as f:
@@ -576,6 +588,12 @@ async def main():
 
     logger.info("🗃️ Creating buckets...")
     await create_buckets(sync_cluster)
+
+    if all_buckets_exist(sync_cluster):
+        logger.info("🛑 All buckets already exist. Skipping data import.")
+        logger.info("ℹ️ If you want to re-import data, please flush the buckets first.")
+        logger.info("🎉 Setup completed successfully!")
+        return
 
     async_cluster = AsyncCluster(
         f"couchbase://{COUCHBASE_HOST}",
