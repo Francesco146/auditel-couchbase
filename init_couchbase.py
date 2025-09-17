@@ -1,20 +1,112 @@
 import asyncio
 import csv
-import threading
+import logging
+import os
+import sys
 import time
 from datetime import datetime
 
+import colorlog
 import requests
 from acouchbase.cluster import Cluster as AsyncCluster
 from couchbase.auth import PasswordAuthenticator
 from couchbase.cluster import Cluster
 from couchbase.exceptions import BucketAlreadyExistsException
 from couchbase.management.buckets import BucketType, CreateBucketSettings
+from tqdm import tqdm
+from tqdm.asyncio import tqdm as atqdm
+
+
+def is_docker_environment():
+    """Detect if running in a Docker container"""
+    if os.environ.get("DOCKER_HEALTHCHECK"):
+        return True
+
+    if os.path.exists("/.dockerenv"):
+        return True
+
+    if not sys.stdout.isatty():
+        return True
+
+    return False
+
+
+class ServerTqdm(tqdm):
+    """Custom tqdm class that works in Docker containers without TTY"""
+
+    def __init__(self, *args, **kwargs):
+        self.is_server = is_docker_environment()
+        super().__init__(*args, **kwargs)
+
+    def update(self, n=1):
+        result = super().update(n)
+
+        if result and self.is_server:
+            print(f"{self}")
+
+        return result
+
+    def display(self, msg=None, pos=None):
+        if not self.is_server:
+            return super().display(msg, pos)
+        return None
+
+
+class ServerAsyncTqdm(atqdm):
+    """Custom async tqdm class that works in Docker containers without TTY"""
+
+    def __init__(self, *args, **kwargs):
+        self.is_server = is_docker_environment()
+        super().__init__(*args, **kwargs)
+
+    def update(self, n=1):
+        result = super().update(n)
+
+        if result and self.is_server:
+            print(f"{self}")
+
+        return result
+
+    def display(self, msg=None, pos=None):
+        if not self.is_server:
+            return super().display(msg, pos)
+        return None
+
+
+# -----------------------------
+# Logging Configuration
+# -----------------------------
+def setup_logging():
+    handler = colorlog.StreamHandler()
+    handler.setFormatter(
+        colorlog.ColoredFormatter(
+            "%(log_color)s%(levelname)-8s%(reset)s %(blue)s%(name)s%(reset)s: %(message)s",
+            datefmt=None,
+            reset=True,
+            log_colors={
+                "DEBUG": "cyan",
+                "INFO": "green",
+                "WARNING": "yellow",
+                "ERROR": "red",
+                "CRITICAL": "red,bg_white",
+            },
+            secondary_log_colors={},
+            style="%",
+        )
+    )
+
+    logger = colorlog.getLogger("couchbase_importer")
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    return logger
+
+
+logger = setup_logging()
 
 # -----------------------------
 # Config Couchbase
 # -----------------------------
-COUCHBASE_HOST = "localhost"
+COUCHBASE_HOST = "couchbase"
 USERNAME = "admin"
 PASSWORD = "admin1234"
 PORT = 8091
@@ -24,55 +116,40 @@ MAX_CONCURRENT_BATCHES = 10
 CHUNK_SIZE = 10000
 
 buckets_config = [
-    {"name": "programs", "ram_quota_mb": 100},
-    {"name": "users", "ram_quota_mb": 200},
-    {"name": "viewing_logs", "ram_quota_mb": 3000},
-    {"name": "channels", "ram_quota_mb": 100},
+    {"name": "programs", "ram_quota_mb": 128},
+    {"name": "users", "ram_quota_mb": 256},
+    {"name": "viewing_logs", "ram_quota_mb": 7168},
+    {"name": "channels", "ram_quota_mb": 128},
 ]
 
 
 # -----------------------------
-# Progress tracking
+# Progress tracking utilities
 # -----------------------------
-class ProgressTracker:
-    def __init__(self):
-        self.lock = threading.Lock()
-        self.completed = 0
-        self.total = 0
-        self.start_time = None
-        self.errors = 0
-        self.error_details = []
+def create_progress_bar(total, description):
+    """Create a tqdm progress bar for async operations"""
+    return ServerAsyncTqdm(
+        total=total,
+        desc=description,
+        unit="docs",
+        unit_scale=True,
+        colour="green",
+        dynamic_ncols=True,
+        leave=True,
+    )
 
-    def start(self, total):
-        self.total = total
-        self.completed = 0
-        self.start_time = time.time()
-        print(f"Starting import of {total:,} records...")
 
-    def update(self, batch_size):
-        with self.lock:
-            self.completed += batch_size
-            if self.completed % (BATCH_SIZE * 10) == 0 or self.completed == self.total:
-                elapsed = time.time() - (self.start_time or time.time())
-                rate = self.completed / elapsed if elapsed > 0 else 0
-                remaining = (self.total - self.completed) / rate if rate > 0 else 0
-                print(
-                    f"Progress: {self.completed:,}/{self.total:,} ({self.completed / self.total * 100:.1f}%) "
-                    f"- Rate: {rate:.0f} docs/sec - ETA: {remaining:.0f}s - Errors: {self.errors}"
-                )
-
-    def add_error(self, error_msg, row_data=None):
-        with self.lock:
-            self.errors += 1
-            if len(self.error_details) < 50:  # Keep only first 50 errors
-                self.error_details.append({"error": str(error_msg), "row": row_data})
-
-    def print_error_summary(self):
-        print(f"\nError Summary: {self.errors} total errors")
-        if self.error_details:
-            print("First few errors:")
-            for i, error in enumerate(self.error_details[:10]):
-                print(f"  {i + 1}. {error['error']}")
+def create_sync_progress_bar(total, description):
+    """Create a tqdm progress bar for synchronous operations"""
+    return ServerTqdm(
+        total=total,
+        desc=description,
+        unit="docs",
+        unit_scale=True,
+        colour="blue",
+        dynamic_ncols=True,
+        leave=True,
+    )
 
 
 # -----------------------------
@@ -86,19 +163,19 @@ def count_csv_rows(file_path):
 
 def wait_for_couchbase():
     url = f"http://{COUCHBASE_HOST}:{PORT}/pools/default"
-    print("Waiting for Couchbase to be ready...")
+    logger.info("🔄 Waiting for Couchbase to be ready...")
     while True:
         try:
             r = requests.get(url, auth=(USERNAME, PASSWORD), timeout=5)
             if r.status_code == 200:
-                print("Couchbase is ready!")
+                logger.info("✅ Couchbase is ready!")
                 return
         except Exception:
             pass
         time.sleep(2)
 
 
-def create_buckets(cluster):
+async def create_buckets(cluster):
     mgr = cluster.buckets()
     for b in buckets_config:
         try:
@@ -109,24 +186,13 @@ def create_buckets(cluster):
                 flush_enabled=True,
             )
             mgr.create_bucket(settings)
-            print(f"Bucket '{b['name']}' created!")
+            logger.info(f"✅ Bucket '{b['name']}' created!")
         except BucketAlreadyExistsException:
-            print(f"Bucket '{b['name']}' already exists.")
+            logger.warning(f"⚠️ Bucket '{b['name']}' already exists.")
         except Exception as e:
-            print(f"Error creating bucket '{b['name']}': {e}")
-
-
-def flush_bucket(cluster, bucket_name):
-    """Flush a bucket to remove all documents"""
-    try:
-        mgr = cluster.buckets()
-        mgr.flush_bucket(bucket_name)
-        print(f"Bucket '{bucket_name}' flushed successfully!")
-        # Wait a moment for the flush to complete
-        time.sleep(2)
-    except Exception as e:
-        print(f"Error flushing bucket '{bucket_name}': {e}")
-        raise
+            logger.error(f"❌ Error creating bucket '{b['name']}': {e}")
+    logger.info("⏳ Waiting for buckets to be ready...")
+    await asyncio.sleep(3)
 
 
 def read_csv_in_chunks(file_path, chunk_size=CHUNK_SIZE, delimiter=";"):
@@ -139,11 +205,11 @@ def read_csv_in_chunks(file_path, chunk_size=CHUNK_SIZE, delimiter=";"):
             if len(chunk) >= chunk_size:
                 yield chunk
                 chunk = []
-        if chunk:  # Yield remaining rows
+        if chunk:
             yield chunk
 
 
-async def bulk_upsert_batch(collection, documents, progress_tracker):
+async def bulk_upsert_batch(collection, documents, progress_bar):
     """Async bulk upsert for a batch of documents"""
     tasks = []
     for key, doc in documents:
@@ -151,36 +217,43 @@ async def bulk_upsert_batch(collection, documents, progress_tracker):
 
     try:
         await asyncio.gather(*tasks, return_exceptions=True)
-        progress_tracker.update(len(documents))
+        progress_bar.update(len(documents))
     except Exception as e:
-        print(f"Error in bulk upsert batch: {e}")
-        # Fallback to individual upserts
+        logger.error(f"❌ Error in bulk upsert batch: {e}")
+        error_count = 0
         for key, doc in documents:
             try:
                 await collection.upsert(key, doc)
             except Exception as individual_error:
-                print(f"Error upserting document {key}: {individual_error}")
-        progress_tracker.update(len(documents))
+                error_count += 1
+                if error_count <= 5:
+                    logger.error(
+                        f"❌ Error upserting document {key}: {individual_error}"
+                    )
+        progress_bar.update(len(documents))
 
 
-async def process_csv_chunk_async(collection, chunk, doc_processor, progress_tracker):
+async def process_csv_chunk_async(collection, chunk, doc_processor, progress_bar):
     """Process a chunk of CSV data asynchronously"""
     documents = []
+    error_count = 0
+
     for row in chunk:
         try:
             key, doc = doc_processor(row)
             documents.append((key, doc))
 
             if len(documents) >= BATCH_SIZE:
-                await bulk_upsert_batch(collection, documents, progress_tracker)
+                await bulk_upsert_batch(collection, documents, progress_bar)
                 documents = []
         except Exception as e:
-            progress_tracker.add_error(f"Error processing row: {e}", row)
-            # Continue processing other rows instead of losing them
+            error_count += 1
+            if error_count <= 10:
+                logger.error(f"❌ Error processing row: {e}")
 
     # Process remaining documents
     if documents:
-        await bulk_upsert_batch(collection, documents, progress_tracker)
+        await bulk_upsert_batch(collection, documents, progress_bar)
 
 
 # -----------------------------
@@ -228,7 +301,7 @@ class UserProcessor:
                         "preference": float(row["preference"]),
                     }
                 )
-        print(f"Loaded preferences for {len(self.preferences):,} users")
+        logger.info(f"📊 Loaded preferences for {len(self.preferences):,} users")
 
     def process_user_row(self, row):
         """Process a single user row"""
@@ -274,7 +347,7 @@ class ViewingLogProcessor:
                     f"program::{pid}"
                 ).content_as[dict]
             except Exception as e:
-                print(f"Error getting program {pid}: {e}")
+                logger.warning(f"⚠️ Error getting program {pid}: {e}")
                 return {
                     "pid": pid,
                     "genre": "unknown",
@@ -291,7 +364,7 @@ class ViewingLogProcessor:
                     f"channel::{channel_id}"
                 ).content_as[dict]
             except Exception as e:
-                print(f"Error getting channel {channel_id}: {e}")
+                logger.warning(f"⚠️ Error getting channel {channel_id}: {e}")
                 return {"id": channel_id, "title": "unknown", "lag": 0}
         return self.channel_cache[channel_id]
 
@@ -303,7 +376,7 @@ class ViewingLogProcessor:
                     f"user::{user_id}"
                 ).content_as[dict]
             except Exception as e:
-                print(f"Error getting user {user_id}: {e}")
+                logger.warning(f"⚠️ Error getting user {user_id}: {e}")
                 return {
                     "user_id": user_id,
                     "is_subscriber": False,
@@ -369,11 +442,13 @@ class ViewingLogProcessor:
 async def import_programs_async(file_path, async_cluster):
     """Import programs using async operations"""
     collection = async_cluster.bucket("programs").default_collection()
-    progress_tracker = ProgressTracker()
 
     # Count total rows first
     total_rows = count_csv_rows(file_path)
-    progress_tracker.start(total_rows)
+    logger.info(f"📦 Starting import of {total_rows:,} programs...")
+
+    # Create progress bar
+    progress_bar = create_progress_bar(total_rows, "Programs")
 
     # Process in chunks
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_BATCHES)
@@ -384,22 +459,24 @@ async def import_programs_async(file_path, async_cluster):
         async def process_chunk(chunk=chunk):
             async with semaphore:
                 await process_csv_chunk_async(
-                    collection, chunk, process_program_row, progress_tracker
+                    collection, chunk, process_program_row, progress_bar
                 )
 
         tasks.append(process_chunk())
 
     await asyncio.gather(*tasks)
-    print(f"Programs import completed: {progress_tracker.completed:,} records")
+    progress_bar.close()
+    logger.info(f"✅ Programs import completed: {total_rows:,} records")
 
 
 async def import_channels_async(file_path, async_cluster):
     """Import channels using async operations"""
     collection = async_cluster.bucket("channels").default_collection()
-    progress_tracker = ProgressTracker()
 
     total_rows = count_csv_rows(file_path)
-    progress_tracker.start(total_rows)
+    logger.info(f"📺 Starting import of {total_rows:,} channels...")
+
+    progress_bar = create_progress_bar(total_rows, "Channels")
 
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_BATCHES)
     tasks = []
@@ -409,25 +486,26 @@ async def import_channels_async(file_path, async_cluster):
         async def process_chunk(chunk=chunk):
             async with semaphore:
                 await process_csv_chunk_async(
-                    collection, chunk, process_channel_row, progress_tracker
+                    collection, chunk, process_channel_row, progress_bar
                 )
 
         tasks.append(process_chunk())
 
     await asyncio.gather(*tasks)
-    print(f"Channels import completed: {progress_tracker.completed:,} records")
+    progress_bar.close()
+    logger.info(f"✅ Channels import completed: {total_rows:,} records")
 
 
 async def import_users_async(user_file, pref_file, async_cluster):
     """Import users using async operations"""
     collection = async_cluster.bucket("users").default_collection()
-    progress_tracker = ProgressTracker()
 
-    # Initialize user processor with preferences
     user_processor = UserProcessor(pref_file)
 
     total_rows = count_csv_rows(user_file)
-    progress_tracker.start(total_rows)
+    logger.info(f"👥 Starting import of {total_rows:,} users...")
+
+    progress_bar = create_progress_bar(total_rows, "Users")
 
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_BATCHES)
     tasks = []
@@ -437,25 +515,26 @@ async def import_users_async(user_file, pref_file, async_cluster):
         async def process_chunk(chunk=chunk):
             async with semaphore:
                 await process_csv_chunk_async(
-                    collection, chunk, user_processor.process_user_row, progress_tracker
+                    collection, chunk, user_processor.process_user_row, progress_bar
                 )
 
         tasks.append(process_chunk())
 
     await asyncio.gather(*tasks)
-    print(f"Users import completed: {progress_tracker.completed:,} records")
+    progress_bar.close()
+    logger.info(f"✅ Users import completed: {total_rows:,} records")
 
 
 async def import_viewing_logs_async(file_path, async_cluster, sync_cluster):
     """Import viewing logs using async operations"""
     collection = async_cluster.bucket("viewing_logs").default_collection()
-    progress_tracker = ProgressTracker()
 
-    # Initialize viewing log processor
     viewing_processor = ViewingLogProcessor(sync_cluster)
 
     total_rows = count_csv_rows(file_path)
-    progress_tracker.start(total_rows)
+    logger.info(f"📊 Starting import of {total_rows:,} viewing logs...")
+
+    progress_bar = create_progress_bar(total_rows, "Viewing Logs")
 
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_BATCHES)
     tasks = []
@@ -468,21 +547,23 @@ async def import_viewing_logs_async(file_path, async_cluster, sync_cluster):
                     collection,
                     chunk,
                     viewing_processor.process_viewing_log_row,
-                    progress_tracker,
+                    progress_bar,
                 )
 
         tasks.append(process_chunk())
 
     await asyncio.gather(*tasks)
-    progress_tracker.print_error_summary()
-    print(f"Viewing logs import completed: {progress_tracker.completed:,} records")
+    progress_bar.close()
+    logger.info(f"✅ Viewing logs import completed: {total_rows:,} records")
 
 
 # -----------------------------
 # Main async function
 # -----------------------------
 async def main():
-    print("🚀 Starting optimized Couchbase import")
+    logger.info(
+        "🚀 Starting optimized Couchbase import with enhanced progress tracking"
+    )
     start_time = time.time()
 
     wait_for_couchbase()
@@ -493,39 +574,27 @@ async def main():
         authenticator=PasswordAuthenticator(USERNAME, PASSWORD),
     )
 
-    # Create buckets
-    print("Creating buckets...")
-    create_buckets(sync_cluster)
+    logger.info("🗃️ Creating buckets...")
+    await create_buckets(sync_cluster)
 
-    print("Waiting for buckets to be ready...")
-    await asyncio.sleep(5)
-
-    # Create async cluster for bulk operations
     async_cluster = AsyncCluster(
         f"couchbase://{COUCHBASE_HOST}",
         authenticator=PasswordAuthenticator(USERNAME, PASSWORD),
     )
 
-    print("\n📦 Importing programs...")
     await import_programs_async("auditel/epg_programs.csv", async_cluster)
-
-    print("\n📺 Importing channels...")
     await import_channels_async("auditel/epg_channels.csv", async_cluster)
-
-    print("\n👥 Importing users...")
     await import_users_async(
         "auditel/user_demographic_features.csv",
         "auditel/user_preferences.csv",
         async_cluster,
     )
-
-    print("\n📊 Importing viewing logs...")
     await import_viewing_logs_async(
         "auditel/log2_3min_groups_clean_timeslot_wdwe.csv", async_cluster, sync_cluster
     )
 
     total_time = time.time() - start_time
-    print(f"\n✅ Import completed successfully in {total_time:.1f} seconds!")
+    logger.info(f"🎉 Import completed successfully in {total_time:.1f} seconds!")
 
 
 # -----------------------------

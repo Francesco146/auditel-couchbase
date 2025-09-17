@@ -1,2 +1,4 @@
 requests==2.32.5
 couchbase==4.4.0
+colorlog==6.8.2
+tqdm==4.66.5
