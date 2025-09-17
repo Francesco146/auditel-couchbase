@@ -21,9 +21,9 @@ services:
             COUCHBASE_ADMINISTRATOR_USERNAME: admin
             COUCHBASE_ADMINISTRATOR_PASSWORD: admin1234
             COUCHBASE_BUCKET: default
-            COUCHBASE_RAM_SIZE: 8096
-            COUCHBASE_INDEX_RAM_SIZE: 2048
-            COUCHBASE_FTS_RAM_SIZE: 1024
+            COUCHBASE_RAM_SIZE: 11000
+            COUCHBASE_INDEX_RAM_SIZE: 3000
+            COUCHBASE_FTS_RAM_SIZE: 2000
 
         healthcheck:
             test: ["CMD", "curl", "-f", "http://localhost:8091/ui/index.html"]
