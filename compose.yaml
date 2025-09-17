@@ -27,11 +27,29 @@ services:
 
         healthcheck:
             test: ["CMD", "curl", "-f", "http://localhost:8091/ui/index.html"]
-            interval: 5s
+            interval: 10s
             timeout: 5s
-            retries: 5
+            retries: 10
+            start_period: 60s
 
         restart: unless-stopped
+
+    data_importer:
+        build:
+            context: .
+            dockerfile: Dockerfile
+        container_name: couchbase_importer
+        depends_on:
+            couchbase:
+                condition: service_healthy
+        volumes:
+            - ./auditel:/app/auditel:ro
+            - ./init_couchbase.py:/app/init_couchbase.py:ro
+            - ./requirements.txt:/app/requirements.txt:ro
+        environment:
+            DOCKER_HEALTHCHECK: "true"
+        command: ["python", "init_couchbase.py"]
+        restart: "no"
 
 volumes:
     couchbase_data:
