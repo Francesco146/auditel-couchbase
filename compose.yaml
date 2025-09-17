@@ -19,16 +19,16 @@ services:
 
         environment:
             COUCHBASE_ADMINISTRATOR_USERNAME: admin
-            COUCHBASE_ADMINISTRATOR_PASSWORD: admin
+            COUCHBASE_ADMINISTRATOR_PASSWORD: admin1234
             COUCHBASE_BUCKET: default
-            COUCHBASE_RAM_SIZE: 512
-            COUCHBASE_INDEX_RAM_SIZE: 256
-            COUCHBASE_FTS_RAM_SIZE: 256
+            COUCHBASE_RAM_SIZE: 8096
+            COUCHBASE_INDEX_RAM_SIZE: 2048
+            COUCHBASE_FTS_RAM_SIZE: 1024
 
         healthcheck:
             test: ["CMD", "curl", "-f", "http://localhost:8091/ui/index.html"]
-            interval: 30s
-            timeout: 10s
+            interval: 5s
+            timeout: 5s
             retries: 5
 
         restart: unless-stopped
