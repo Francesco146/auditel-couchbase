@@ -278,8 +278,6 @@ def process_program_row(row):
         "pid": int(row["pid"]),
         "genre": row["genre"],
         "subgenre": row["subgenre"],
-        "title": row.get("title", ""),
-        "duration": int(row.get("duration", 0)),
     }
     key = f"program::{row['pid']}"
     return key, doc
@@ -292,7 +290,6 @@ def process_channel_row(row):
         "id": int(row["id"]),
         "title": row["title"],
         "lag": int(row["lag"]),
-        "category": "entertainment",
     }
     key = f"channel::{row['id']}"
     return key, doc
@@ -308,7 +305,6 @@ class UserProcessor:
                 user_id = int(row["user"])
                 self.preferences.setdefault(user_id, []).append(
                     {
-                        "genre": None,
                         "seconds": int(row["seconds"]),
                         "preference": float(row["preference"]),
                     }
@@ -321,7 +317,7 @@ class UserProcessor:
         doc = {
             "type": "user",
             "user_id": user_id,
-            "is_subscriber": row["is_subscriber"].lower() == "true",
+            "is_subscriber": row["is_subscriber"].lower() == "t",
             "gender": row["gender"],
             "year_of_birth": int(row["year_of_birth"]),
             "age": int(row["age"]),
