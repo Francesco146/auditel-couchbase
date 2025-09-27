@@ -4,17 +4,24 @@ import logging
 import os
 import sys
 import time
+from collections import defaultdict
 from datetime import datetime
+from typing import Any, Dict, List, Tuple
 
 import colorlog
 import requests
 from acouchbase.cluster import Cluster as AsyncCluster
 from couchbase.auth import PasswordAuthenticator
 from couchbase.cluster import Cluster
-from couchbase.exceptions import BucketAlreadyExistsException
+from couchbase.exceptions import AmbiguousTimeoutException, BucketAlreadyExistsException
 from couchbase.management.buckets import BucketType, CreateBucketSettings
 from tqdm import tqdm
 from tqdm.asyncio import tqdm as atqdm
+
+# TODO:
+# 1. Aggiungere campo denormalizzato total_users in ViewingLogGroupProcessor (calcolata come somma delle lunghezze delle liste users nei gruppi)
+# 2. Aggiungere campo family_id, epg_channel_id in ViewingLogGroupProcessor (dalla row del log)
+# 3. Refactor di sto script in più moduli
 
 
 def is_docker_environment():
@@ -118,7 +125,11 @@ CHUNK_SIZE = 10000
 buckets_config = [
     {"name": "programs", "ram_quota_mb": 128},
     {"name": "users", "ram_quota_mb": 256},
-    {"name": "viewing_logs", "ram_quota_mb": 7168},
+    # {"name": "viewing_logs", "ram_quota_mb": 7168},
+    {
+        "name": "viewing_logs_grouped",
+        "ram_quota_mb": 7168,
+    },
     {"name": "channels", "ram_quota_mb": 128},
 ]
 
@@ -207,6 +218,16 @@ def all_buckets_exist(cluster):
         return False
 
 
+def required_buckets_are_empty(cluster, buckets_config):
+    for b in buckets_config:
+        bucket_name = b["name"]
+        stmt = f"SELECT META().id FROM `{bucket_name}` LIMIT 1;"
+        rows = cluster.query(stmt)
+        for _ in rows:
+            return False
+    return True
+
+
 def read_csv_in_chunks(file_path, chunk_size=CHUNK_SIZE, delimiter=";"):
     """Generator that yields chunks of CSV data"""
     with open(file_path, newline="", encoding="utf-8") as f:
@@ -221,28 +242,96 @@ def read_csv_in_chunks(file_path, chunk_size=CHUNK_SIZE, delimiter=";"):
             yield chunk
 
 
-async def bulk_upsert_batch(collection, documents, progress_bar):
-    """Async bulk upsert for a batch of documents"""
+async def universal_batch_upsert(
+    collection, documents, progress_bar, operation_name="batch upsert"
+):
+    if not documents:
+        logger.warning(f"⚠️ No documents provided for {operation_name}")
+        return
+
     tasks = []
     for key, doc in documents:
+        if not key or not doc:
+            logger.warning(f"⚠️ Invalid document: key='{key}', doc='{doc}'")
+            continue
         tasks.append(collection.upsert(key, doc))
 
+    if not tasks:
+        logger.warning(f"⚠️ No valid documents to process for {operation_name}")
+        return
+
     try:
-        await asyncio.gather(*tasks, return_exceptions=True)
-        progress_bar.update(len(documents))
-    except Exception as e:
-        logger.error(f"❌ Error in bulk upsert batch: {e}")
-        error_count = 0
-        for key, doc in documents:
-            try:
-                await collection.upsert(key, doc)
-            except Exception as individual_error:
-                error_count += 1
-                if error_count <= 5:
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        success_count = sum(
+            1 for result in results if not isinstance(result, Exception)
+        )
+
+        if success_count == len(tasks):
+            progress_bar.update(len(documents))
+            logger.debug(
+                f"✅ {operation_name}: Successfully processed {len(documents)} documents"
+            )
+        else:
+            # Log details about failed operations
+            failed_count = len(tasks) - success_count
+            logger.warning(
+                f"⚠️ {operation_name}: {failed_count} out of {len(tasks)} operations failed"
+            )
+
+            error_count = 0
+            for i, result in enumerate(results):
+                if isinstance(result, AmbiguousTimeoutException) and error_count < 5:
+                    error_count += 1
+                    continue
+
+                if isinstance(result, Exception) and error_count < 5:
+                    key, _ = documents[i]
                     logger.error(
-                        f"❌ Error upserting document {key}: {individual_error}"
+                        f"❌ {operation_name} failed for key '{key}': {result}"
                     )
-        progress_bar.update(len(documents))
+                    error_count += 1
+                elif isinstance(result, Exception) and error_count == 5:
+                    logger.error(
+                        f"❌ {operation_name}: Suppressing additional error messages..."
+                    )
+                    break
+
+            progress_bar.update(success_count)
+    except Exception as e:
+        logger.error(f"❌ Error in {operation_name}: {e}")
+        await _handle_individual_upserts(
+            collection, documents, progress_bar, operation_name
+        )
+
+
+async def _handle_individual_upserts(
+    collection, documents, progress_bar, operation_name
+):
+    """Handle individual upserts when batch fails"""
+    success_count = 0
+    error_count = 0
+
+    for key, doc in documents:
+        try:
+            await collection.upsert(key, doc)
+            success_count += 1
+        except Exception as individual_error:
+            error_count += 1
+            if error_count <= 10:  # Limit error logging to prevent spam
+                logger.error(
+                    f"❌ {operation_name} failed for document key '{key}': {type(individual_error).__name__}: {individual_error}"
+                )
+                # Log document size for debugging
+                doc_size = len(str(doc)) if doc else 0
+                logger.debug(f"   Document size: {doc_size} characters, Key: {key}")
+            elif error_count == 11:
+                logger.error(
+                    f"❌ Too many {operation_name} errors, suppressing further error messages..."
+                )
+
+    progress_bar.update(success_count)
+    if error_count > 0:
+        logger.warning(f"⚠️ {operation_name}: {error_count} individual documents failed")
 
 
 async def process_csv_chunk_async(collection, chunk, doc_processor, progress_bar):
@@ -256,7 +345,9 @@ async def process_csv_chunk_async(collection, chunk, doc_processor, progress_bar
             documents.append((key, doc))
 
             if len(documents) >= BATCH_SIZE:
-                await bulk_upsert_batch(collection, documents, progress_bar)
+                await universal_batch_upsert(
+                    collection, documents, progress_bar, "CSV chunk processing"
+                )
                 documents = []
         except Exception as e:
             error_count += 1
@@ -265,7 +356,9 @@ async def process_csv_chunk_async(collection, chunk, doc_processor, progress_bar
 
     # Process remaining documents
     if documents:
-        await bulk_upsert_batch(collection, documents, progress_bar)
+        await universal_batch_upsert(
+            collection, documents, progress_bar, "CSV chunk processing (remaining)"
+        )
 
 
 # -----------------------------
@@ -335,113 +428,215 @@ class UserProcessor:
         return key, doc
 
 
-class ViewingLogProcessor:
-    def __init__(self, sync_cluster):
-        # Create synchronous collections for lookups
-        self.programs_coll = sync_cluster.bucket("programs").default_collection()
-        self.channels_coll = sync_cluster.bucket("channels").default_collection()
-        self.users_coll = sync_cluster.bucket("users").default_collection()
+class ViewingLogGroupProcessor:
+    """Process viewing logs into grouped format"""
 
-        # Cache for frequently accessed documents
-        self.program_cache = {}
-        self.channel_cache = {}
-        self.user_cache = {}
+    def __init__(self):
+        # Dictionary to hold grouped data: {(starttime, endtime, program_id): data}
+        self.grouped_logs: Dict[Tuple[str, str, int], Dict[str, Any]] = {}
+        self._processed_count = 0
+        self._error_count = 0
 
-    def get_program(self, pid):
-        """Get program with caching"""
-        if pid not in self.program_cache:
-            try:
-                self.program_cache[pid] = self.programs_coll.get(
-                    f"program::{pid}"
-                ).content_as[dict]
-            except Exception as e:
-                logger.warning(f"⚠️ Error getting program {pid}: {e}")
-                return {
-                    "pid": pid,
-                    "genre": "unknown",
-                    "subgenre": "unknown",
-                    "title": "unknown",
-                }
-        return self.program_cache[pid]
+    def _get_or_create_group_data(
+        self, group_key: Tuple[str, str, int]
+    ) -> Dict[str, Any]:
+        """Get or create group data for a given key"""
+        if group_key not in self.grouped_logs:
+            self.grouped_logs[group_key] = {
+                "starttime": None,
+                "endtime": None,
+                "program_id": None,
+                "time_slot": None,
+                "day_of_week": None,
+                "groups_dict": defaultdict(list),  # {group_id: [user_entries]}
+            }
+        return self.grouped_logs[group_key]
 
-    def get_channel(self, channel_id):
-        """Get channel with caching"""
-        if channel_id not in self.channel_cache:
-            try:
-                self.channel_cache[channel_id] = self.channels_coll.get(
-                    f"channel::{channel_id}"
-                ).content_as[dict]
-            except Exception as e:
-                logger.warning(f"⚠️ Error getting channel {channel_id}: {e}")
-                return {"id": channel_id, "title": "unknown", "lag": 0}
-        return self.channel_cache[channel_id]
-
-    def get_user(self, user_id):
-        """Get user with caching"""
-        if user_id not in self.user_cache:
-            try:
-                self.user_cache[user_id] = self.users_coll.get(
-                    f"user::{user_id}"
-                ).content_as[dict]
-            except Exception as e:
-                logger.warning(f"⚠️ Error getting user {user_id}: {e}")
-                return {
-                    "user_id": user_id,
-                    "is_subscriber": False,
-                    "gender": "unknown",
-                    "age_class": 0,
-                }
-        return self.user_cache[user_id]
-
-    def process_viewing_log_row(self, row):
-        """Process a single viewing log row"""
+    def add_viewing_log(self, row: Dict[str, Any]) -> None:
+        """Add a viewing log row to the grouped structure"""
         try:
+            # Validate required fields exist
+            required_fields = [
+                "program_id",
+                "user",
+                "group_id",
+                "id",
+                "starttime",
+                "endtime",
+                "time_slot",
+                "day_of_week",
+            ]
+            missing_fields = [
+                field
+                for field in required_fields
+                if field not in row or row[field] is None
+            ]
+            if missing_fields:
+                logger.warning(f"⚠️ Missing required fields in row: {missing_fields}")
+                self._error_count += 1
+                return
+
             pid = int(row["program_id"])
-            channel_id = int(row["epg_channel_id"])
             user_id = int(row["user"])
             group_id = int(row["group_id"])
             log_id = int(row["id"])
+            starttime = str(row["starttime"]).strip()
+            endtime = str(row["endtime"]).strip()
+            time_slot = str(row["time_slot"]).strip()
+            day_of_week = str(row["day_of_week"]).strip()
+
+            # Validate datetime format
+            try:
+                datetime.fromisoformat(starttime)
+                datetime.fromisoformat(endtime)
+            except ValueError as dt_error:
+                logger.warning(f"⚠️ Invalid datetime format in row {log_id}: {dt_error}")
+                self._error_count += 1
+                return
+
         except (ValueError, KeyError) as e:
-            raise ValueError(f"Invalid numeric values in row: {e}")
+            logger.warning(f"⚠️ Invalid values in row: {e}")
+            self._error_count += 1
+            return
 
-        # Get denormalized data
-        program = self.get_program(pid)
-        channel = self.get_channel(channel_id)
-        user = self.get_user(user_id)
+        # Create the grouping key
+        group_key = (starttime, endtime, pid)
 
+        # Get or create the group data
+        group_data = self._get_or_create_group_data(group_key)
+
+        # Initialize group data if not already set
+        if group_data["starttime"] is None:
+            group_data["starttime"] = starttime
+            group_data["endtime"] = endtime
+            group_data["program_id"] = pid
+            group_data["time_slot"] = time_slot
+            group_data["day_of_week"] = day_of_week
+
+        # Add user to the appropriate group
+        user_entry = {"log_id": log_id, "user_id": user_id}
+        group_data["groups_dict"][group_id].append(user_entry)
+        self._processed_count += 1
+
+    def _validate_group_data(
+        self, group_key: Tuple[str, str, int], group_data: Dict[str, Any]
+    ) -> bool:
+        """Validate group data integrity"""
+        required_keys = [
+            "starttime",
+            "endtime",
+            "program_id",
+            "time_slot",
+            "day_of_week",
+            "groups_dict",
+        ]
+        if not all(key in group_data for key in required_keys):
+            logger.warning(f"⚠️ Incomplete group data for key {group_key}")
+            return False
+
+        if not group_data["groups_dict"]:
+            logger.warning(f"⚠️ Empty groups_dict for key {group_key}")
+            return False
+
+        return True
+
+    def _convert_groups_dict(
+        self,
+        group_key: Tuple[str, str, int],
+        groups_dict: Dict[int, List[Dict[str, Any]]],
+    ) -> List[Dict[str, Any]]:
+        """Convert groups_dict to final format"""
+        groups = []
+        for group_id, users in groups_dict.items():
+            if not users:
+                logger.warning(
+                    f"⚠️ Empty user list for group {group_id} in key {group_key}"
+                )
+                continue
+            groups.append({"group_id": group_id, "users": users})
+        return groups
+
+    def _create_document_key(
+        self, starttime: str, program_id: int, endtime: str
+    ) -> str:
+        """Create document key with date validation"""
         try:
-            starttime = datetime.fromisoformat(row["starttime"])
-            endtime = datetime.fromisoformat(row["endtime"])
-            duration = int((endtime - starttime).total_seconds())
-        except (ValueError, KeyError) as e:
-            raise ValueError(f"Invalid datetime values in row: {e}")
+            date_part = datetime.fromisoformat(starttime).strftime("%Y-%m-%d")
+            return f"vlog_grouped::{date_part}::{program_id}::{starttime}::{endtime}"
+        except ValueError as date_error:
+            raise ValueError(f"Invalid date format for document creation: {date_error}")
 
-        doc = {
-            "type": "viewing_log",
-            "id": log_id,
-            "starttime": row["starttime"],
-            "endtime": row["endtime"],
-            "time_slot": row["time_slot"],
-            "day_of_week": row["day_of_week"],
-            "duration_seconds": duration,
-            "program": program,
-            "channel": channel,
-            "user": {
-                "user_id": user["user_id"],
-                "is_subscriber": user["is_subscriber"],
-                "gender": user["gender"],
-                "age_class": user["age_class"],
-            },
-            "viewing_group": {
-                "group_id": group_id,
-                "group_size": 1,
-                "user_ids": [user_id],
-            },
+    def get_grouped_documents(self) -> List[Tuple[str, Dict[str, Any]]]:
+        """Convert grouped data to final document format"""
+        documents = []
+        conversion_errors = 0
+
+        logger.info(
+            f"📊 Converting {len(self.grouped_logs)} grouped logs to documents..."
+        )
+        if self._error_count > 0:
+            logger.warning(f"⚠️ {self._error_count} rows had errors during processing")
+
+        for group_key, group_data in self.grouped_logs.items():
+            try:
+                starttime, endtime, program_id = group_key
+
+                # Validate group data integrity using helper method
+                if not self._validate_group_data(group_key, group_data):
+                    conversion_errors += 1
+                    continue
+
+                # Convert groups_dict using helper method
+                groups = self._convert_groups_dict(group_key, group_data["groups_dict"])
+                if not groups:
+                    logger.warning(f"⚠️ No valid groups found for key {group_key}")
+                    conversion_errors += 1
+                    continue
+
+                # Create the final document
+                doc = {
+                    "type": "viewing_log_grouped",
+                    "starttime": group_data["starttime"],
+                    "endtime": group_data["endtime"],
+                    "program_id": group_data["program_id"],
+                    "time_slot": group_data["time_slot"],
+                    "day_of_week": group_data["day_of_week"],
+                    "groups": groups,
+                }
+
+                # Create key using helper method
+                try:
+                    key = self._create_document_key(starttime, program_id, endtime)
+                    documents.append((key, doc))
+                except ValueError as date_error:
+                    logger.warning(f"⚠️ {date_error}")
+                    conversion_errors += 1
+                    continue
+
+            except Exception as e:
+                logger.error(f"❌ Error processing group key {group_key}: {e}")
+                conversion_errors += 1
+                continue
+
+        if conversion_errors > 0:
+            logger.warning(
+                f"⚠️ {conversion_errors} groups had errors during document conversion"
+            )
+
+        logger.info(f"📦 Successfully converted {len(documents)} grouped documents")
+        return documents
+
+    def get_stats(self) -> Dict[str, int]:
+        """Get processing statistics"""
+        return {
+            "processed_rows": self._processed_count,
+            "error_rows": self._error_count,
+            "grouped_logs": len(self.grouped_logs),
+            "total_groups": sum(
+                len(group_data["groups_dict"])
+                for group_data in self.grouped_logs.values()
+            ),
         }
-
-        date_part = starttime.strftime("%Y-%m-%d")
-        key = f"vlog::{date_part}::{pid}::{group_id}::{log_id}"
-        return key, doc
 
 
 # -----------------------------
@@ -533,36 +728,104 @@ async def import_users_async(user_file, pref_file, async_cluster):
     logger.info(f"✅ Users import completed: {total_rows:,} records")
 
 
-async def import_viewing_logs_async(file_path, async_cluster, sync_cluster):
-    """Import viewing logs using async operations"""
-    collection = async_cluster.bucket("viewing_logs").default_collection()
+async def import_viewing_logs_grouped_async(file_path, async_cluster):
+    """Import viewing logs in grouped format"""
+    collection = async_cluster.bucket("viewing_logs_grouped").default_collection()
 
-    viewing_processor = ViewingLogProcessor(sync_cluster)
+    # Validate collection connection
+    logger.info("🔗 Validating collection connection...")
+    try:
+        # Try a simple operation to verify connection
+        test_key = f"connection_test_{int(time.time())}"
+        await collection.upsert(test_key, {"test": True})
+        await collection.remove(test_key)
+        logger.info("✅ Collection connection validated")
+    except Exception as conn_error:
+        logger.error(f"❌ Collection connection failed: {conn_error}")
+        raise
 
     total_rows = count_csv_rows(file_path)
-    logger.info(f"📊 Starting import of {total_rows:,} viewing logs...")
+    logger.info(
+        f"📊 Starting import of grouped viewing logs from {total_rows:,} records..."
+    )
 
-    progress_bar = create_progress_bar(total_rows, "Viewing Logs")
+    progress_bar = create_progress_bar(total_rows, "Grouped Viewing Logs")
 
-    semaphore = asyncio.Semaphore(MAX_CONCURRENT_BATCHES)
-    tasks = []
+    # Process all data to create grouped structure
+    group_processor = ViewingLogGroupProcessor()
 
     for chunk in read_csv_in_chunks(file_path):
+        for row in chunk:
+            group_processor.add_viewing_log(row)
+            progress_bar.update(1)
 
-        async def process_chunk(chunk=chunk):
+    progress_bar.close()
+
+    # Log processing statistics
+    stats = group_processor.get_stats()
+    logger.info("📈 Processing Statistics:")
+    logger.info(f"   - Total rows processed: {stats['processed_rows']:,}")
+    logger.info(f"   - Rows with errors: {stats['error_rows']:,}")
+    logger.info(f"   - Grouped logs created: {stats['grouped_logs']:,}")
+    logger.info(f"   - Total groups: {stats['total_groups']:,}")
+
+    # Get grouped documents and save them
+    grouped_docs = group_processor.get_grouped_documents()
+    logger.info(
+        f"📦 Created {len(grouped_docs):,} grouped documents from {stats['processed_rows']:,} individual logs"
+    )
+
+    # Validate documents before saving
+    logger.info("🔍 Validating grouped documents before saving...")
+    invalid_docs = 0
+    sample_logged = False
+    for i, (key, doc) in enumerate(grouped_docs):
+        if not key or not doc:
+            invalid_docs += 1
+            logger.warning(
+                f"⚠️ Invalid document at index {i}: key='{key}', doc exists={doc is not None}"
+            )
+        elif not sample_logged and i < 3:  # Log first 3 document samples
+            logger.debug(
+                f"📋 Sample document {i}: key='{key}', doc keys={list(doc.keys()) if doc else None}"
+            )
+            if doc and "groups" in doc:
+                logger.debug(f"   Groups count: {len(doc['groups'])}")
+            sample_logged = i == 2
+
+    if invalid_docs > 0:
+        logger.warning(
+            f"⚠️ Found {invalid_docs} invalid documents out of {len(grouped_docs)}"
+        )
+    else:
+        logger.info("✅ All documents passed validation")
+
+    # Save grouped documents in batches
+    progress_bar_save = create_progress_bar(
+        len(grouped_docs), "Saving Grouped Documents"
+    )
+
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_BATCHES)
+    save_tasks = []
+
+    # Split grouped docs into batches
+    for i in range(0, len(grouped_docs), BATCH_SIZE):
+        batch = grouped_docs[i : i + BATCH_SIZE]
+
+        async def save_batch(batch=batch):
             async with semaphore:
-                await process_csv_chunk_async(
-                    collection,
-                    chunk,
-                    viewing_processor.process_viewing_log_row,
-                    progress_bar,
+                await universal_batch_upsert(
+                    collection, batch, progress_bar_save, "Grouped documents saving"
                 )
 
-        tasks.append(process_chunk())
+        save_tasks.append(save_batch())
 
-    await asyncio.gather(*tasks)
-    progress_bar.close()
-    logger.info(f"✅ Viewing logs import completed: {total_rows:,} records")
+    await asyncio.gather(*save_tasks)
+    progress_bar_save.close()
+
+    logger.info(
+        f"✅ Grouped viewing logs import completed: {len(grouped_docs):,} grouped documents"
+    )
 
 
 # -----------------------------
@@ -585,8 +848,12 @@ async def main():
     logger.info("🗃️ Creating buckets...")
     await create_buckets(sync_cluster)
 
-    if all_buckets_exist(sync_cluster):
-        logger.info("🛑 All buckets already exist. Skipping data import.")
+    if all_buckets_exist(sync_cluster) and not required_buckets_are_empty(
+        sync_cluster, buckets_config
+    ):
+        logger.info(
+            "🛑 All buckets already exist and are not empty. Skipping data import."
+        )
         logger.info("ℹ️ If you want to re-import data, please flush the buckets first.")
         logger.info("🎉 Setup completed successfully!")
         return
@@ -603,10 +870,9 @@ async def main():
         "auditel/user_preferences.csv",
         async_cluster,
     )
-    await import_viewing_logs_async(
-        "auditel/log2_3min_groups_clean_timeslot_wdwe.csv", async_cluster, sync_cluster
+    await import_viewing_logs_grouped_async(
+        "auditel/log2_3min_groups_clean_timeslot_wdwe.csv", async_cluster
     )
-
     total_time = time.time() - start_time
     if total_time < 60:
         time_str = f"{total_time:.2f} seconds"
