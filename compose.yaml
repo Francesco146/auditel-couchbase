@@ -46,12 +46,13 @@ services:
             couchbase:
                 condition: service_healthy
         volumes:
-            - ./auditel:/app/auditel:ro
-            - ./init_couchbase.py:/app/init_couchbase.py:ro
+            - ./data-set:/app/data-set:ro
+            - ./src:/app/src:ro
+            - ./main.py:/app/main.py:ro
             - ./requirements.txt:/app/requirements.txt:ro
         environment:
             DOCKER_HEALTHCHECK: "true"
-        command: ["python", "init_couchbase.py"]
+        command: ["python", "main.py"]
         restart: "no"
 
 volumes:

@@ -9,14 +9,15 @@ RUN apt-get update && apt-get install -y \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY init_couchbase.py .
+COPY src/ ./src/
+COPY main.py .
 
-RUN mkdir -p /app/auditel
+RUN mkdir -p /app/data-set
 
 ENV PYTHONUNBUFFERED=1
-ENV PYTHONPATH=/app
+ENV PYTHONPATH=/app/src
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD python -c "import sys; sys.exit(0)"
 
-CMD ["python", "init_couchbase.py"]
+CMD ["python", "main.py"]
