@@ -1,86 +1,249 @@
-# 📺 Auditel Dataset su Couchbase
+# 📺 Auditel TV Viewing Analytics on Couchbase
 
-Questo progetto utilizza **Couchbase** per analizzare e gestire i dati relativi alla visione di programmi televisivi da parte di un insieme di utenti.
-L’obiettivo è esplorare le abitudini di consumo televisivo tramite query mirate e dataset strutturati in formato CSV.
-
-![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
-
-## 📂 Dataset
-
-Il progetto include i seguenti file CSV:
-
-* **`epg_channels.csv`** → elenco dei canali televisivi disponibili.
-* **`epg_programs.csv`** → elenco dei programmi con relativo scheduling.
-* **`user_demographic_features.csv`** → informazioni demografiche sugli utenti.
-* **`user_preferences.csv`** → preferenze degli utenti sui canali, calcolate come rapporto tra i secondi di visione del canale e i secondi totali di visione.
-* **`log2_3min_groups_clean_timeslot_wdwe.csv`** → log delle visioni:
-
-  * `group_id` → identifica un gruppo di utenti che guardano insieme lo stesso programma.
-  * `3min` → visioni più corte di 3 minuti rimosse.
-  * `timeslot` → classificazione del periodo (es. *daytime*, *primetime*, ecc.).
-  * `wd/we` → distinzione fra giorni feriali (*weekday = wd*) e weekend (*we*).
+An application for analyzing Italian TV viewing data (Auditel dataset) using Couchbase as the NoSQL database. The system imports massive CSV datasets (506MB+ viewing logs) into optimized bucket structures.
 
 ![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
 
-## 🔍 Query Richieste
+## 🎯 Core Objectives
 
-### Q1
+**Primary Analytics Queries:**
 
-**Dato un programma**, trovare la lista delle visioni di quel programma fatte da **gruppi di almeno tre utenti**, riportando tutti i dati delle visioni.
+- **Q1**: Find program views by groups of 3+ users
+- **Q2**: Find most viewed channel in time period  
+- **Q3**: Find users who didn't watch specific genre
 
-### Q2
+## 🧩 Solution
 
-**Dato un intervallo temporale (`datainizio`, `datafine`)**, trovare il **canale più visto** (in base al numero di visioni), riportando tutti i dati del canale e il numero di visioni.
+### Q1: Find program views by groups of 3+ users
 
-### Q3
+TODO.
 
-**Dato un genere e un periodo (`datainizio`, `datafine`)**, trovare gli **utenti che NON hanno guardato** programmi di quel genere, riportando tutti i dati degli utenti.
+### Q2: Find most viewed channel in time period
 
-![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
+TODO.
 
-## 🛠️ Ambiente di Esecuzione
+### Q3: Find users who didn't watch specific genre
 
-Il progetto utilizza **Docker** per eseguire Couchbase.
-Il servizio è configurato tramite `docker-compose.yml` con i seguenti dettagli:
+TODO.
 
-### Servizio `couchbase`
+## 🏗️ Architecture Overview
 
-* **Immagine**: `couchbase:enterprise-7.6.7`
-* **Porte esposte**:
+### System Architecture Diagram
 
-  * `8091` → Admin console & REST API
-  * `8092` → Views
-  * `8093` → Query (N1QL)
-  * `8094` → Full Text Search
-  * `8095` → Analytics
-  * `8096` → Eventing
-  * `11210` → Data (KV)
-* **Volumi**:
+```mermaid
+graph TB
+    subgraph "Docker Environment"
+        subgraph "Application Layer"
+            APP[AuditelApp<br/>Main Orchestrator]
+            
+            subgraph "Service Layer" 
+                HS[HealthService]
+                IS[ImportService]
+            end
+            
+            subgraph "Data Layer"
+                PR[ProgramProcessor]
+                CH[ChannelProcessor] 
+                UP[UserProcessor]
+                VL[ViewingLogProcessor]
+                CSV[CSVReader]
+            end
+            
+            subgraph "Database Layer"
+                CONN[CouchbaseConnection]
+                BM[BucketManager]
+                DO[DocumentOperations]
+            end
+        end
+        
+        subgraph "Couchbase Cluster"
+            CB[(Couchbase)]
+            subgraph "Buckets"
+                PB[(programs<br/>128MB)]
+                CB_B[(channels<br/>128MB)]
+                UB[(users<br/>256MB)]  
+                VB[(viewing_logs<br/>7168MB)]
+            end
+        end
+        
+        subgraph "Data Sources"
+            CSV1[epg_programs.csv<br/>21K records]
+            CSV2[epg_channels.csv<br/>220 records]
+            CSV3[user_demographics.csv<br/>13K records]
+            CSV4[user_preferences.csv]
+            CSV5[viewing_logs.csv<br/>1.7M+ records<br/>506MB+]
+        end
+    end
+    
+    APP --> HS
+    APP --> IS
+    IS --> PR
+    IS --> CH
+    IS --> UP
+    IS --> VL
+    IS --> CSV
+    IS --> CONN
+    CONN --> BM
+    CONN --> DO
+    BM --> CB
+    DO --> CB
+    CB --> PB
+    CB --> CB_B
+    CB --> UB
+    CB --> VB
+    
+    CSV1 --> PR
+    CSV2 --> CH
+    CSV3 --> UP
+    CSV4 --> UP
+    CSV5 --> VL
+```
 
-  * `couchbase_data` → persistenza dei dati
-  * `couchbase_config` → configurazioni del cluster
-* **Credenziali di default**:
+### Data Flow Sequence
 
-  * **Username**: `admin`
-  * **Password**: `admin`
-* **Bucket predefinito**: `default`
+```mermaid
+sequenceDiagram
+    participant Docker as Docker Container
+    participant App as AuditelApp
+    participant Health as HealthService
+    participant Import as ImportService
+    participant BucketMgr as BucketManager
+    participant CSV as CSVReader
+    participant Processor as DataProcessors
+    participant Couchbase as Couchbase Cluster
+    
+    Docker->>+App: Start Application
+    App->>+Health: Check Couchbase Health
+    Health->>+Couchbase: Health Check Request
+    Couchbase-->>-Health: Status Response
+    Health-->>-App: Ready Status
+    
+    App->>+Import: Setup Buckets
+    Import->>+BucketMgr: Create Buckets
+    BucketMgr->>+Couchbase: Create Bucket Commands
+    Couchbase-->>-BucketMgr: Buckets Created
+    BucketMgr-->>-Import: Setup Complete
+    Import-->>-App: Buckets Ready
+    
+    App->>+Import: Import All Data
+    
+    loop For Each Data Type
+        Import->>+CSV: Read CSV Chunks
+        CSV-->>-Import: Data Chunks
+        
+        loop For Each Chunk
+            Import->>+Processor: Process Rows
+            Processor->>+Couchbase: Lookup Dependencies (cached)
+            Couchbase-->>-Processor: Related Data
+            Processor-->>-Import: Processed Documents
+            
+            Import->>+Couchbase: Bulk Upsert Batch
+            Couchbase-->>-Import: Insert Results
+        end
+    end
+    
+    Import-->>-App: Import Complete
+    App-->>-Docker: Success/Failure
+```
 
-![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
+### Couchbase Database Design
 
-## 🚀 Avvio del Progetto
+![Couchbase Database Design](imgs/UML%20Auditel.png)
 
-1. Clona il repository:
+## 📂 Project Structure
 
-   ```bash
-   git clone https://github.com/Francesco146/autidel-couchbase
-   cd autidel-couchbase
-   ```
+```bash
+autidel-couchbase/
+├── src/auditel/                    # Main package
+│   ├── __init__.py
+│   ├── app.py                      # Main application orchestrator
+│   ├── config/                     # Configuration layer
+│   │   ├── __init__.py
+│   │   └── settings.py             # App configuration & dataclasses
+│   ├── database/                   # Database operations layer  
+│   │   ├── __init__.py
+│   │   ├── connection.py           # Connection management
+│   │   ├── manager.py              # Bucket management
+│   │   └── operations.py           # Document operations
+│   ├── data/                       # Data processing layer
+│   │   ├── __init__.py
+│   │   ├── models.py               # Data models & schemas
+│   │   ├── readers.py              # CSV reading utilities
+│   │   └── processors.py           # Row processing logic
+│   ├── services/                   # Business logic layer
+│   │   ├── __init__.py
+│   │   ├── health_service.py       # Health checks
+│   │   └── import_service.py       # Import orchestration
+│   └── utils/                      # Utility functions
+│       ├── __init__.py
+│       ├── environment.py          # Environment detection
+│       ├── logging.py              # Logging configuration
+│       └── progress.py             # Progress tracking
+├── data-set/                       # CSV data files (user-provided)
+│   ├── epg_channels.csv
+│   ├── epg_programs.csv
+│   ├── log2_3min_groups_clean_timeslot_wdwe.csv
+│   ├── user_demographic_features.csv
+│   └── user_preferences.csv
+├── main.py                         # New main entry point
+├── init_couchbase_new.py          # Backward-compatible entry
+├── setup.py                        # Package configuration
+├── requirements.txt                # Dependencies
+├── Dockerfile                      # Container configuration
+├── compose.yaml                    # Docker Compose setup
+└── README.md                       # This file
+```
 
-2. Avvia i servizi con Docker:
+## 🚀 Quick Start
 
-   ```bash
-   docker-compose up -d
-   ```
+```bash
+# Create virtual environment
+uv venv --python 3.13
 
-3. Accedi alla console di amministrazione:
-    [http://localhost:8091](http://localhost:8091)
+# Install dependencies
+uv pip install -r requirements.txt
+
+# Start Couchbase via Docker
+# it will import data automatically
+docker compose up
+```
+
+## ⚙️ Configuration
+
+## 📊 Data Processing Pipeline
+
+### Document Key Patterns
+
+| Bucket | Key Pattern | Example |
+|--------|-------------|---------|
+| Programs | `program::{pid}` | `program::244875` |
+| Channels | `channel::{id}` | `channel::8` |
+| Users | `user::{user_id}` | `user::1016` |
+| Viewing Logs | `vlog::{date}::{pid}::{group_id}::{log_id}` | `vlog::2003-02-08::366146::1333007::1851868` |
+
+## 🐳 Docker Configuration
+
+### Memory Allocation
+
+| Component | RAM | Purpose |
+|-----------|-----|---------|
+| Programs Bucket | 128MB | Program catalog |
+| Channels Bucket | 128MB | Channel data |
+| Users Bucket | 256MB | User demographics |  
+| Viewing Logs Bucket | 7168MB | **Primary analytics** |
+| **Total** | **~8GB** | **Complete system** |
+
+### Environment Variables
+
+```bash
+# Docker environment detection
+DOCKER_HEALTHCHECK=true
+
+# Debug mode
+DEBUG=false  
+
+# Couchbase connection
+COUCHBASE_HOST=couchbase
+COUCHBASE_USERNAME=admin
+COUCHBASE_PASSWORD=admin1234
+```
