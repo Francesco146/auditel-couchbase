@@ -1,2 +1,4 @@
 [flake8]
-ignore = E501, W503, E203
+# E501: line too long (we no longer have 200x100 monitors)
+# W503: line break before binary operator (ruff recommends ignoring this)
+ignore = E501, W503
