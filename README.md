@@ -153,7 +153,7 @@ sequenceDiagram
 ## 📂 Project Structure
 
 ```bash
-autidel-couchbase/
+auditel-couchbase/
 ├── src/auditel/                    # Main package
 │   ├── __init__.py
 │   ├── app.py                      # Main application orchestrator
@@ -186,8 +186,6 @@ autidel-couchbase/
 │   ├── user_demographic_features.csv
 │   └── user_preferences.csv
 ├── main.py                         # New main entry point
-├── init_couchbase_new.py          # Backward-compatible entry
-├── setup.py                        # Package configuration
 ├── requirements.txt                # Dependencies
 ├── Dockerfile                      # Container configuration
 ├── compose.yaml                    # Docker Compose setup
