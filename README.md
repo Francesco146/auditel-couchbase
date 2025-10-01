@@ -16,7 +16,126 @@ An application for analyzing Italian TV viewing data (Auditel dataset) using Cou
 
 ### Q1: Find program views by groups of 3+ users
 
-TODO.
+#### First solution (efficient, but only Log ID returned)
+
+The `idx_viewing_logs_pid_group` index covers the `program.pid`, `viewing_group.group_id`, and `id` fields, allowing the query to filter by `program.pid` and select document IDs without having to fetch the complete documents. The query first identifies groups with more than three views and then retrieves the document IDs belonging to those groups, leveraging the index to maximize efficiency and minimize data access. It has been chosen the `program.pid = 109428` as it is a common program in the dataset with substantial views, ensuring the query returns a meaningful number of results for analysis.
+
+```sql
+-- Index:
+CREATE INDEX idx_viewing_logs_pid_group ON viewing_logs (program.pid, viewing_group.group_id, id);
+
+-- Query:
+SELECT vl.id
+FROM viewing_logs vl
+WHERE vl.program.pid = 109428
+  AND vl.viewing_group.group_id IN (
+    -- Subquery to find accepted groups
+    SELECT RAW vl2.viewing_group.group_id
+    FROM viewing_logs vl2
+    WHERE vl2.program.pid = 109428
+    GROUP BY vl2.viewing_group.group_id
+    HAVING COUNT(*) > 3
+  );
+```
+
+Sample Output:
+
+```json
+[
+    {
+        "id": 22399
+    },
+    {
+        "id": 22400
+    },
+    // ...
+]
+```
+
+Statistics:
+
+- **Execution Time**: ~550ms
+- **Index Used**: `idx_viewing_logs_pid_group`
+- **Documents Returned**:  8,427 docs
+- **Bytes Returned**: 242,556 bytes
+
+Plan:
+
+![Q1.1-explain-plan.png](imgs/Q1.1-explain-plan.png)
+
+#### Second solution (less efficient, but full documents returned)
+
+This query aggregates all `viewing_logs` documents for a given `program.pid` into separate arrays for each `viewing_group.group_id`, returning the entire contents of each document. While simple, the query requires fetching all documents involved (146k), resulting in high time and resource costs in the Fetch phase because Couchbase must read and materialize all 146k documents before applying the aggregation.
+
+```sql
+-- Index:
+CREATE INDEX idx_viewing_logs_pid_group2 ON viewing_logs (program.pid);
+
+-- Query:
+SELECT ARRAY_AGG(vl) AS logs
+FROM viewing_logs vl
+WHERE vl.program.pid = 109428
+GROUP BY vl.viewing_group.group_id
+HAVING COUNT(*) > 3;
+```
+
+Sample Output:
+
+```json
+[
+    {
+        "logs": [
+            {
+                "channel": {
+                    "id": 86,
+                    "lag": 0,
+                    "title": "6121AXN/HD",
+                    "type": "channel"
+                },
+                "day_of_week": "weekend",
+                "duration_seconds": 1740,
+                "endtime": "2002-12-23 14:00:00",
+                "id": 2689847,
+                "program": {
+                    "genre": "information",
+                    "pid": 109428,
+                    "subgenre": "newscast",
+                    "type": "program"
+                },
+                "starttime": "2002-12-23 13:31:00",
+                "time_slot": "DayTime",
+                "type": "viewing_log",
+                "user": {
+                    "age_class": 8,
+                    "gender": "1",
+                    "is_subscriber": false,
+                    "user_id": 2450
+                },
+                "viewing_group": {
+                    "group_id": 1921589,
+                    "group_size": 1,
+                    "user_ids": [
+                        2450
+                    ]
+                }
+            },
+            // ...
+        ]
+    },
+    // ...
+]
+```
+
+Statistics:
+
+- **Execution Time**: ~15s
+- **Index Used**: `idx_viewing_logs_pid_group2`
+- **Documents Returned**: 2'007 docs
+- **Bytes Returned**: 9'647'602 bytes
+
+Plan:
+
+![Q1.2-explain-plan.png](imgs/Q1.2-explain-plan.png)
 
 ### Q2: Find most viewed channel in time period
 
