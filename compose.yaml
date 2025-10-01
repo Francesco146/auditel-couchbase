@@ -24,9 +24,6 @@ services:
             CLUSTER_RAM_SIZE: 8080
             CLUSTER_INDEX_RAM_SIZE: 512
             CLUSTER_FTS_RAM_SIZE: 512
-            CLUSTER_ANALYTICS_RAM_SIZE: 1557
-            CLUSTER_EVENTING_RAM_SIZE: 256
-            # total: 10925 MB (my limit)
 
         healthcheck:
             test: ["CMD", "curl", "-f", "http://localhost:8091/ui/index.html"]
@@ -36,6 +33,15 @@ services:
             start_period: 60s
 
         restart: unless-stopped
+
+        deploy:
+            resources:
+                limits:
+                    cpus: "4"
+                    memory: 12g
+                reservations:
+                    cpus: "2"
+                    memory: 8g
 
     data_importer:
         build:
