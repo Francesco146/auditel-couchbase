@@ -162,43 +162,54 @@ class ViewingLogProcessor:
 
     def _get_program(self, pid: int) -> Dict[str, Any]:
         """Get program with caching."""
-        if pid not in self.program_cache:
-            self.logger.warning(f"Cache miss for program: {pid}")
-            default = {
+        if pid in self.program_cache:
+            return self.program_cache[pid]
+
+        program = self.doc_ops.get_document(self.programs_coll, f"program::{pid}")
+
+        if program is None:
+            self.logger.warning(f"Program not found: {pid}")
+            program = {
                 "pid": pid,
                 "genre": "unknown",
                 "subgenre": "unknown",
                 "title": "unknown",
             }
-            self.program_cache[pid] = self.doc_ops.get_document(
-                self.programs_coll, f"program::{pid}", default
-            )
-        return self.program_cache[pid]
+        self.program_cache[pid] = program
+        return program
 
     def _get_channel(self, channel_id: int) -> Dict[str, Any]:
         """Get channel with caching."""
-        if channel_id not in self.channel_cache:
-            self.logger.warning(f"Cache miss for channel: {channel_id}")
-            default = {"id": channel_id, "title": "unknown", "lag": 0}
-            self.channel_cache[channel_id] = self.doc_ops.get_document(
-                self.channels_coll, f"channel::{channel_id}", default
-            )
-        return self.channel_cache[channel_id]
+        if channel_id in self.channel_cache:
+            return self.channel_cache[channel_id]
+
+        channel = self.doc_ops.get_document(
+            self.channels_coll, f"channel::{channel_id}"
+        )
+
+        if channel is None:
+            self.logger.warning(f"Channel not found: {channel_id}")
+            channel = {"id": channel_id, "title": "unknown", "lag": 0}
+        self.channel_cache[channel_id] = channel
+        return channel
 
     def _get_user(self, user_id: int) -> Dict[str, Any]:
         """Get user with caching."""
-        if user_id not in self.user_cache:
-            self.logger.warning(f"Cache miss for user: {user_id}")
-            default = {
+        if user_id in self.user_cache:
+            return self.user_cache[user_id]
+
+        user = self.doc_ops.get_document(self.users_coll, f"user::{user_id}")
+
+        if user is None:
+            self.logger.warning(f"User not found: {user_id}")
+            user = {
                 "user_id": user_id,
                 "is_subscriber": False,
                 "gender": "unknown",
                 "age_class": 0,
             }
-            self.user_cache[user_id] = self.doc_ops.get_document(
-                self.users_coll, f"user::{user_id}", default
-            )
-        return self.user_cache[user_id]
+            self.user_cache[user_id] = user
+        return user
 
     def process_row(self, row: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
         """
@@ -251,10 +262,7 @@ class ViewingLogProcessor:
                 "gender": user_data["gender"],
                 "age_class": user_data["age_class"],
             },
-            "viewing_group": {
-                "group_id": group_id,
-                "user_ids": [user_id],
-            },
+            "group_id": group_id,
         }
 
         # Generate key
