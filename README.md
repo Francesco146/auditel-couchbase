@@ -18,24 +18,23 @@ An application for analyzing Italian TV viewing data (Auditel dataset) using Cou
 
 #### First solution (efficient, but only Log ID returned)
 
-The `idx_viewing_logs_pid_group` index covers the `program.pid`, `viewing_group.group_id`, and `id` fields, allowing the query to filter by `program.pid` and select document IDs without having to fetch the complete documents. The query first identifies groups with more than three views and then retrieves the document IDs belonging to those groups, leveraging the index to maximize efficiency and minimize data access. It has been chosen the `program.pid = 109428` as it is a common program in the dataset with substantial views, ensuring the query returns a meaningful number of results for analysis.
+The `idx_viewing_logs_pid_group` index covers the `program.pid`, `group_id`, and `id` fields, allowing the query to filter by `program.pid` and select document IDs without having to fetch the complete documents. The query first identifies groups with more than three views and then retrieves the document IDs belonging to those groups, leveraging the index to maximize efficiency and minimize data access. It has been chosen the `program.pid = 109428` as it is a common program in the dataset with substantial views, ensuring the query returns a meaningful number of results for analysis.
 
 ```sql
 -- Index:
-CREATE INDEX idx_viewing_logs_pid_group ON viewing_logs (program.pid, viewing_group.group_id, id);
+CREATE INDEX idx_viewing_logs_pid_group ON viewing_logs (program.pid, group_id, id);
 
 -- Query:
 SELECT vl.id
 FROM viewing_logs vl
 WHERE vl.program.pid = 109428
-  AND vl.viewing_group.group_id IN (
-    -- Subquery to find accepted groups
-    SELECT RAW vl2.viewing_group.group_id
-    FROM viewing_logs vl2
-    WHERE vl2.program.pid = 109428
-    GROUP BY vl2.viewing_group.group_id
-    HAVING COUNT(*) > 3
-  );
+    AND vl.group_id IN (
+        SELECT RAW vl2.group_id
+        FROM viewing_logs vl2
+        WHERE vl2.program.pid = 109428
+        GROUP BY vl2.group_id
+        HAVING COUNT(*) > 3 
+    );
 ```
 
 Sample Output:
@@ -75,7 +74,7 @@ CREATE INDEX idx_viewing_logs_pid_group2 ON viewing_logs (program.pid);
 SELECT ARRAY_AGG(vl) AS logs
 FROM viewing_logs vl
 WHERE vl.program.pid = 109428
-GROUP BY vl.viewing_group.group_id
+GROUP BY vl.group_id
 HAVING COUNT(*) > 3;
 ```
 
@@ -111,13 +110,7 @@ Sample Output:
                     "is_subscriber": false,
                     "user_id": 2450
                 },
-                "viewing_group": {
-                    "group_id": 1921589,
-                    "group_size": 1,
-                    "user_ids": [
-                        2450
-                    ]
-                }
+                "group_id": 1921589,
             },
             // ...
         ]
@@ -128,10 +121,10 @@ Sample Output:
 
 Statistics:
 
-- **Execution Time**: ~15s
+- **Execution Time**: ~9.5s
 - **Index Used**: `idx_viewing_logs_pid_group2`
 - **Documents Returned**: 2'007 docs
-- **Bytes Returned**: 9'647'602 bytes
+- **Bytes Returned**: 8'129'215 bytes
 
 Plan:
 
