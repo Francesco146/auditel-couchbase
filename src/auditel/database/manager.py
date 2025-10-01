@@ -4,7 +4,7 @@ import asyncio
 import logging
 from typing import List, Set
 
-from couchbase.exceptions import BucketAlreadyExistsException
+from couchbase.exceptions import BucketAlreadyExistsException, KeyspaceNotFoundException
 from couchbase.management.buckets import BucketType, CreateBucketSettings
 
 from ..config.settings import BucketConfig
@@ -68,6 +68,9 @@ class BucketManager:
         try:
             mgr = self.connection.sync_cluster.buckets()
             return {bucket.name for bucket in mgr.get_all_buckets()}
+        except KeyspaceNotFoundException:
+            # No buckets exist
+            return set()
         except Exception as e:
             self.logger.error(f"❌ Error checking existing buckets: {e}")
             raise
@@ -104,6 +107,9 @@ class BucketManager:
                 rows = self.connection.sync_cluster.query(stmt)
                 if not list(rows):
                     return False
+            except KeyspaceNotFoundException:
+                # Bucket does not exist
+                return False
             except Exception as e:
                 self.logger.error(f"❌ Error checking bucket '{bucket_name}': {e}")
                 return False

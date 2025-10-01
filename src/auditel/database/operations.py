@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from acouchbase.collection import Collection as AsyncCollection
 from couchbase.collection import Collection
+from couchbase.exceptions import AmbiguousTimeoutException
 
 from ..utils.progress import ServerAsyncTqdm
 
@@ -45,6 +46,8 @@ class DocumentOperations:
             for key, doc in documents:
                 try:
                     await collection.upsert(key, doc)
+                except AmbiguousTimeoutException:
+                    pass
                 except Exception as individual_error:
                     error_count += 1
                     if error_count <= 5:
