@@ -33,7 +33,7 @@ WHERE vl.program.pid = 109428
         FROM viewing_logs vl2
         WHERE vl2.program.pid = 109428
         GROUP BY vl2.group_id
-        HAVING COUNT(*) > 3 
+        HAVING COUNT(*) >= 3 
     );
 ```
 
@@ -53,10 +53,10 @@ Sample Output:
 
 Statistics:
 
-- **Execution Time**: ~550ms
+- **Execution Time**: ~600ms
 - **Index Used**: `idx_viewing_logs_pid_group`
-- **Documents Returned**:  8,427 docs
-- **Bytes Returned**: 242,556 bytes
+- **Documents Returned**:  25,920 docs
+- **Bytes Returned**: 745,665 bytes
 
 Plan:
 
@@ -75,7 +75,7 @@ SELECT ARRAY_AGG(vl) AS logs
 FROM viewing_logs vl
 WHERE vl.program.pid = 109428
 GROUP BY vl.group_id
-HAVING COUNT(*) > 3;
+HAVING COUNT(*) >= 3;
 ```
 
 Sample Output:
@@ -121,10 +121,10 @@ Sample Output:
 
 Statistics:
 
-- **Execution Time**: ~9.5s
+- **Execution Time**: ~8s
 - **Index Used**: `idx_viewing_logs_pid_group2`
-- **Documents Returned**: 2'007 docs
-- **Bytes Returned**: 8'129'215 bytes
+- **Documents Returned**: 7,838 docs
+- **Bytes Returned**: 25,057,265 bytes
 
 Plan:
 
