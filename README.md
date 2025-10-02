@@ -141,12 +141,13 @@ CREATE INDEX idx_endtime_starttime_channel ON viewing_logs(endtime, starttime, c
 -- Query:
 SELECT ARRAY_AGG(canali_piu_visti.canale) AS canale,
        canali_piu_visti.numero_visioni
-FROM ( SELECT vl.channel AS canale,
-              COUNT(*) AS numero_visioni
-       FROM viewing_logs vl
-       WHERE vl.starttime >= "2002-01-01 00:00:00"
-           AND vl.endtime <= "2002-12-31 23:59:59"
-       GROUP BY vl.channel) canali_piu_visti
+FROM (
+    SELECT vl.channel AS canale,
+           COUNT(*) AS numero_visioni
+    FROM viewing_logs vl
+    WHERE vl.starttime >= "2002-01-01 00:00:00"
+        AND vl.endtime <= "2002-12-31 23:59:59"
+    GROUP BY vl.channel) canali_piu_visti
 GROUP BY canali_piu_visti.numero_visioni
 ORDER BY numero_visioni DESC
 LIMIT 1;
