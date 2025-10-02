@@ -406,7 +406,7 @@ auditel-couchbase/
 │   ├── log2_3min_groups_clean_timeslot_wdwe.csv
 │   ├── user_demographic_features.csv
 │   └── user_preferences.csv
-├── main.py                         # New main entry point
+├── main.py                         # Main entry point
 ├── requirements.txt                # Dependencies
 ├── Dockerfile                      # Container configuration
 ├── compose.yaml                    # Docker Compose setup
