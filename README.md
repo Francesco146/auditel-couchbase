@@ -1,6 +1,6 @@
 # 📺 Auditel TV Viewing Analytics on Couchbase
 
-An application for analyzing Italian TV viewing data (Auditel dataset) using Couchbase as the NoSQL database. The system imports massive CSV datasets (506MB+ viewing logs) into optimized bucket structures.
+An application for analyzing Italian TV viewing data (Auditel dataset) using Couchbase as the NoSQL database. The system imports massive CSV datasets (506MB+ viewing logs) into optimized bucket structures and automatically creates performance indexes for analytics queries.
 
 ![divider](https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png)
 
@@ -136,7 +136,7 @@ The query counts how many times each channel was viewed in `2002`, grouping the 
 
 ```sql
 -- Index:
-CREATE INDEX idx_endtime_starttime_channel ON viewing_logs(endtime, starttime, channel)
+CREATE INDEX idx_endtime_starttime_channel ON viewing_logs(endtime, starttime, channel);
 
 -- Query:
 SELECT ARRAY_AGG(canali_piu_visti.canale) AS canale,
@@ -188,10 +188,10 @@ The query selects all users who **have never watched `sports` programs** between
 
 ```sql
 -- Index 1:
-CREATE INDEX idx_user_id ON users(user_id)
+CREATE INDEX idx_user_id ON users(user_id);
 
 -- Index 2:
-CREATE INDEX idx_program_genre_endtime_starttime_user ON viewing_logs((program.genre), endtime, starttime, user)
+CREATE INDEX idx_program_genre_endtime_starttime_user ON viewing_logs((program.genre), endtime, starttime, user);
 
 -- Query:
 SELECT u AS utente
@@ -201,7 +201,7 @@ WHERE u.user_id NOT IN (
     FROM viewing_logs vl
     WHERE vl.program.genre = "sport"
         AND vl.starttime >= "2000-01-01 00:00:00"
-        AND vl.endtime <= "2008-01-01 00:00:00" )
+        AND vl.endtime <= "2008-01-01 00:00:00" );
 ```
 
 Sample Output:
@@ -273,6 +273,7 @@ graph TB
             subgraph "Database Layer"
                 CONN[CouchbaseConnection]
                 BM[BucketManager]
+                IM[IndexManager]
                 DO[DocumentOperations]
             end
         end
@@ -283,7 +284,7 @@ graph TB
                 PB[(programs<br/>128MB)]
                 CB_B[(channels<br/>128MB)]
                 UB[(users<br/>256MB)]  
-                VB[(viewing_logs<br/>7168MB)]
+                VB[(viewing_logs<br/>4096MB)]
             end
         end
         
@@ -305,8 +306,10 @@ graph TB
     IS --> CSV
     IS --> CONN
     CONN --> BM
+    CONN --> IM
     CONN --> DO
     BM --> CB
+    IM --> CB
     DO --> CB
     CB --> PB
     CB --> CB_B
@@ -329,6 +332,7 @@ sequenceDiagram
     participant Health as HealthService
     participant Import as ImportService
     participant BucketMgr as BucketManager
+    participant IndexMgr as IndexManager
     participant CSV as CSVReader
     participant Processor as DataProcessors
     participant Couchbase as Couchbase Cluster
@@ -364,6 +368,21 @@ sequenceDiagram
     end
     
     Import-->>-App: Import Complete
+    
+    App->>+Import: Create Indexes
+    Import->>+IndexMgr: Check Existing Indexes
+    IndexMgr->>+Couchbase: Query System Indexes
+    Couchbase-->>-IndexMgr: Index Status
+    IndexMgr-->>-Import: Indexes to Create
+    
+    loop For Each Missing Index
+        Import->>+IndexMgr: Create Index
+        IndexMgr->>+Couchbase: CREATE INDEX Statement
+        Couchbase-->>-IndexMgr: Index Created
+        IndexMgr-->>-Import: Index Status
+    end
+    
+    Import-->>-App: Indexes Ready
     App-->>-Docker: Success/Failure
 ```
 
@@ -385,6 +404,7 @@ auditel-couchbase/
 │   │   ├── __init__.py
 │   │   ├── connection.py           # Connection management
 │   │   ├── manager.py              # Bucket management
+│   │   ├── index_manager.py        # Index management
 │   │   └── operations.py           # Document operations
 │   ├── data/                       # Data processing layer
 │   │   ├── __init__.py
@@ -427,7 +447,56 @@ uv pip install -r requirements.txt
 docker compose up
 ```
 
-## ⚙️ Configuration
+## 🏁 Import Process Output
+
+```bash
+INFO     auditel: 🚀 Starting Auditel Couchbase import
+INFO     auditel.services.health_service: 🔄 Waiting for Couchbase to be ready...
+INFO     auditel.services.health_service: ✅ Couchbase is ready!
+INFO     auditel.services.import_service: 🗃️ Setting up buckets...
+INFO     auditel.database.manager: ✅ Bucket 'programs' created!
+INFO     auditel.database.manager: ✅ Bucket 'users' created!
+INFO     auditel.database.manager: ✅ Bucket 'viewing_logs' created!
+INFO     auditel.database.manager: ✅ Bucket 'channels' created!
+INFO     auditel.database.manager: ⏳ Waiting for buckets to be ready...
+INFO     auditel: 📊 Starting data import phase...
+INFO     auditel.services.import_service: 📦 Starting import of 21,228 programs...
+Programs:  100%|██████████| 21.2k/21.2k [00:01<00:00, 17.1kdocs/s]
+INFO     auditel.services.import_service: ✅ Programs import completed: 21,228 records
+INFO     auditel.services.import_service: 📺 Starting import of 218 channels...
+INFO     auditel.services.import_service: ✅ Channels import completed: 218 records
+INFO     auditel.data.processors: 📊 Loaded preferences for 7,767 users
+INFO     auditel.services.import_service: 👥 Starting import of 13,664 users...
+Users:  100%|██████████| 13.7k/13.7k [00:01<00:00, 13.2kdocs/s]
+INFO     auditel.services.import_service: ✅ Users import completed: 13,664 records
+INFO     auditel.services.import_service: 📊 Starting import of 5,424,255 viewing logs...
+Viewing Logs: 100%|█████████▉| 5.42M/5.42M [32:58<00:00, 3.85kdocs/s]
+INFO     auditel.services.import_service: ✅ Viewing logs import completed: 5,424,255 records
+INFO     auditel: 🔍 Starting index creation phase...
+INFO     auditel.database.index_manager: 🔍 Creating database indexes...
+INFO     auditel.database.index_manager: 📝 Index 'idx_viewing_logs_pid_group' needs to be created
+INFO     auditel.database.index_manager: 📝 Index 'idx_endtime_starttime_channel' needs to be created
+INFO     auditel.database.index_manager: 📝 Index 'idx_user_id' needs to be created
+INFO     auditel.database.index_manager: 📝 Index 'idx_program_genre_endtime_starttime_user' needs to be created
+INFO     auditel.database.index_manager: 🔨 Creating index: idx_viewing_logs_pid_group
+Creating Indexes:  25%|██▌       | 1.00/4.00 [01:15<03:45, 75.0s/idx]
+INFO     auditel.database.index_manager: ✅ Index 'idx_viewing_logs_pid_group' is now built
+INFO     auditel.database.index_manager: 🔨 Creating index: idx_endtime_starttime_channel
+Creating Indexes:  50%|█████     | 2.00/4.00 [02:30<02:30, 75.0s/idx]
+INFO     auditel.database.index_manager: ✅ Index 'idx_endtime_starttime_channel' is now built
+INFO     auditel.database.index_manager: 🔨 Creating index: idx_user_id
+Creating Indexes:  75%|███████▌  | 3.00/4.00 [03:45<01:15, 75.0s/idx]
+INFO     auditel.database.index_manager: ✅ Index 'idx_user_id' is now built
+INFO     auditel.database.index_manager: 🔨 Creating index: idx_program_genre_endtime_starttime_user
+Creating Indexes: 100%|██████████| 4.00/4.00 [05:00<00:00, 75.0s/idx]
+INFO     auditel.database.index_manager: ✅ Index 'idx_program_genre_endtime_starttime_user' is now built
+INFO     auditel.database.index_manager: 🎉 All indexes have been built successfully!
+INFO     auditel: 🎉 Import and indexing completed successfully!
+INFO     auditel: ⏱️  Data import time: 33.06 minutes
+INFO     auditel: ⏱️  Index creation time: 1.49 minutes
+INFO     auditel: ⏱️  Total time: 34.61 minutes
+INFO     auditel.database.connection: 🔌 Couchbase connections closed
+```
 
 ## 📊 Data Processing Pipeline
 
@@ -449,8 +518,8 @@ docker compose up
 | Programs Bucket | 128MB | Program catalog |
 | Channels Bucket | 128MB | Channel data |
 | Users Bucket | 256MB | User demographics |  
-| Viewing Logs Bucket | 7168MB | **Primary analytics** |
-| **Total** | **~8GB** | **Complete system** |
+| Viewing Logs Bucket | 4096MB | **Primary analytics** |
+| **Total** | **~4.5GB** | **Complete system** |
 
 ### Environment Variables
 
