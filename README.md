@@ -367,7 +367,7 @@ sequenceDiagram
     App-->>-Docker: Success/Failure
 ```
 
-### Couchbase Database Design
+### Original Auditel UML Design
 
 ![Couchbase Database Design](imgs/UML%20Auditel.png)
 
