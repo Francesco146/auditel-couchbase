@@ -183,7 +183,66 @@ Plan:
 
 ### Q3: Find users who didn't watch specific genre
 
-TODO.
+```sql
+-- Index 1:
+CREATE INDEX idx_user_id ON users(user_id)
+
+-- Index 2:
+CREATE INDEX idx_program_genre_endtime_starttime_user ON viewing_logs((program.genre), endtime, starttime, user)
+
+-- Query:
+SELECT u AS utente
+FROM users u
+WHERE u.user_id NOT IN (
+    SELECT RAW vl.`user`.user_id
+    FROM viewing_logs vl
+    WHERE vl.program.genre = "sport"
+        AND vl.starttime >= "2000-01-01 00:00:00"
+        AND vl.endtime <= "2008-01-01 00:00:00" )
+```
+
+Sample Output:
+
+```json
+[
+    {
+        "utente": {
+            "type": "user",
+            "user_id": 7,
+            "is_subscriber": false,
+            "gender": "2",
+            "year_of_birth": 1975,
+            "age": 38,
+            "age_class": 6,
+            "occupation": 3,
+            "cultural_background": 4,
+            "family": {
+                "family_id": 1,
+                "fam_socio_economic_class": 6,
+                "fam_city_size": 3
+            },
+            "preferences": [{
+                    "seconds": 11520,
+                    "preference": 0.136654804270463
+                },
+                // ...
+            ]
+        },
+        // ...
+    }
+]
+```
+
+Statistics:
+
+- **Execution Time**: ~1s
+- **Index Used**: `idx_user_id`, `idx_program_genre_endtime_starttime_user`
+- **Documents Returned**: 6,380 docs
+- **Bytes Returned**: 3,843,512 bytes
+
+Plan:
+
+![Q3-explain-plan.png](imgs/Q3-explain-plan.png)
 
 ## 🏗️ Architecture Overview
 
