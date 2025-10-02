@@ -184,6 +184,8 @@ Plan:
 
 ### Q3: Find users who didn't watch specific genre
 
+The query selects all users who **have never watched `sports` programs** between `2000` and `2008`, comparing the user table with the viewing logs using a subquery with `NOT IN`. The `idx_user_id` index allows for efficient coverage of the search and unique identification of users, while the `idx_program_genre_endtime_starttime_user` index was designed as a complete covering index for the subquery, optimizing filters on genre and time intervals and directly returning the `user` field. The design choices aim to reduce access to raw data, transforming the operation into a set difference between the total set of users and those who meet the display condition, with a linear and efficient logical flow.
+
 ```sql
 -- Index 1:
 CREATE INDEX idx_user_id ON users(user_id)
