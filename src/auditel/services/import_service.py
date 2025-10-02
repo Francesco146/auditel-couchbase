@@ -15,6 +15,7 @@ from ..data.processors import (
 )
 from ..data.readers import CSVReader
 from ..database.connection import CouchbaseConnection
+from ..database.index_manager import IndexManager
 from ..database.manager import BucketManager
 from ..database.operations import DocumentOperations
 from ..utils.progress import ServerAsyncTqdm, create_progress_bar
@@ -34,6 +35,7 @@ class ImportService:
         self.config = config
         self.connection = connection
         self.bucket_manager = BucketManager(connection)
+        self.index_manager = IndexManager(connection)
         self.doc_ops = DocumentOperations()
         self.csv_reader = CSVReader(config.import_settings)
         self.logger = logging.getLogger(__name__)
@@ -159,6 +161,10 @@ class ImportService:
         )
 
         self.logger.info(f"✅ Viewing logs import completed: {total_rows:,} records")
+
+    def create_indexes(self) -> None:
+        """Create database indexes for analytics queries."""
+        self.index_manager.create_indexes()
 
     async def _process_csv_file(
         self,

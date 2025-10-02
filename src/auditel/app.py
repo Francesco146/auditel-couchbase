@@ -31,7 +31,7 @@ class AuditelApp:
     async def run(self) -> None:
         """Run the complete data import process."""
         self.logger.info("🚀 Starting Auditel Couchbase import")
-        start_time = time.time()
+        total_start_time = time.time()
 
         try:
             # Wait for Couchbase to be ready
@@ -40,22 +40,23 @@ class AuditelApp:
 
             # Set up buckets
             should_import = await self.import_service.setup_buckets()
+            import_time = 0
 
-            if not should_import:
-                self.logger.info("🎉 Setup completed successfully!")
-                return
+            if should_import:
+                # Import all data
+                self.logger.info("📊 Starting data import phase...")
+                import_start_time = time.time()
+                await self.import_service.import_all_data()
+                import_time = time.time() - import_start_time
 
-            # Import all data
-            await self.import_service.import_all_data()
+            # Create indexes
+            self.logger.info("🔍 Starting index creation phase...")
+            index_start_time = time.time()
+            self.import_service.create_indexes()
+            index_time = time.time() - index_start_time
 
-            # Log completion
-            total_time = time.time() - start_time
-            if total_time < 60:
-                time_str = f"{total_time:.2f} seconds"
-            else:
-                time_str = f"{total_time / 60:.2f} minutes"
-
-            self.logger.info(f"🎉 Import completed successfully in {time_str}!")
+            total_time = time.time() - total_start_time
+            self._log_completion_times(import_time, index_time, total_time)
 
         except Exception as e:
             self.logger.error(f"❌ Application failed: {e}")
@@ -64,6 +65,22 @@ class AuditelApp:
         finally:
             # Clean up connections
             self.connection.close()
+
+    def _log_completion_times(
+        self, import_time: float, index_time: float, total_time: float
+    ) -> None:
+        """Log completion times in a readable format."""
+
+        def format_time(seconds: float) -> str:
+            if seconds < 60:
+                return f"{seconds:.2f} seconds"
+            else:
+                return f"{seconds / 60:.2f} minutes"
+
+        self.logger.info("🎉 Import and indexing completed successfully!")
+        self.logger.info(f"⏱️  Data import time: {format_time(import_time)}")
+        self.logger.info(f"⏱️  Index creation time: {format_time(index_time)}")
+        self.logger.info(f"⏱️  Total time: {format_time(total_time)}")
 
     def get_status(self) -> dict:
         """
