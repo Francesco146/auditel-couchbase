@@ -132,7 +132,54 @@ Plan:
 
 ### Q2: Find most viewed channel in time period
 
-TODO.
+The query counts how many times each channel was viewed in `2002`, grouping the logs by channel and sorting the results by number of views. To handle any ties, channels with the same count are aggregated into an array, and the `LIMIT 1` clause is used to obtain the absolute maximum. The index on (`endtime`, `starttime`, `channel`) acts as a covering index and allows you to quickly filter by time interval and directly access the channel without having to return to the table, optimizing both selection and grouping.
+
+```sql
+-- Index:
+CREATE INDEX idx_endtime_starttime_channel ON viewing_logs(endtime, starttime, channel)
+
+-- Query:
+SELECT ARRAY_AGG(canali_piu_visti.canale) AS canale,
+       canali_piu_visti.numero_visioni
+FROM ( SELECT vl.channel AS canale,
+              COUNT(*) AS numero_visioni
+       FROM viewing_logs vl
+       WHERE vl.starttime >= "2002-01-01 00:00:00"
+           AND vl.endtime <= "2002-12-31 23:59:59"
+       GROUP BY vl.channel) canali_piu_visti
+GROUP BY canali_piu_visti.numero_visioni
+ORDER BY numero_visioni DESC
+LIMIT 1;
+```
+
+Sample Output:
+
+```json
+[
+    {
+        "canale": [
+            {
+                "id": 86,
+                "lag": 0,
+                "title": "6121AXN/HD",
+                "type": "channel"
+            }
+        ],
+        "numero_visioni": 344225
+    }
+]
+```
+
+Statistics:
+
+- **Execution Time**: ~1s
+- **Index Used**: `idx_endtime_starttime_channel`
+- **Documents Returned**: 1 doc
+- **Bytes Returned**: 224 bytes
+
+Plan:
+
+![Q2-explain-plan.png](imgs/Q2-explain-plan.png)
 
 ### Q3: Find users who didn't watch specific genre
 
