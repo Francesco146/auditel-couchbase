@@ -73,7 +73,7 @@ class AppConfig:
             buckets=[
                 BucketConfig(name="programs", ram_quota_mb=128),
                 BucketConfig(name="users", ram_quota_mb=256),
-                BucketConfig(name="viewing_logs", ram_quota_mb=7168),
+                BucketConfig(name="viewing_logs", ram_quota_mb=4096),
                 BucketConfig(name="channels", ram_quota_mb=128),
             ],
             couchbase=CouchbaseConfig(),
