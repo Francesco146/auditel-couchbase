@@ -22,7 +22,7 @@ services:
             COUCHBASE_ADMINISTRATOR_PASSWORD: admin1234
             COUCHBASE_BUCKET: default
             CLUSTER_RAM_SIZE: 8080
-            CLUSTER_INDEX_RAM_SIZE: 512
+            CLUSTER_INDEX_RAM_SIZE: 3927
             CLUSTER_FTS_RAM_SIZE: 512
 
         healthcheck:
