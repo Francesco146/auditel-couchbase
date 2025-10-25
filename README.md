@@ -53,7 +53,7 @@ Sample Output:
 
 Statistics:
 
-- **Execution Time**: ~600ms
+- **Execution Time**: ~580ms
 - **Index Used**: `idx_viewing_logs_pid_group`
 - **Documents Returned**:  25,920 docs
 - **Bytes Returned**: 745,665 bytes
