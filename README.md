@@ -557,6 +557,36 @@ You can run the benchmark script after data import to measure query performance:
 python scripts/benchmark.py --warmup 2 --runs 5 --concurrency 1 --output-dir ./bench-results
 ```
 
+### Full Command-Line Options
+
+The benchmark script accepts the following command-line arguments:
+
+```bash
+usage: python scripts/benchmark.py [-h] [--warmup WARMUP] [--runs RUNS]
+                    [--concurrency CONCURRENCY] [--host HOST]
+                    [--username USERNAME] [--password PASSWORD] [--port PORT]
+                    [--output-dir OUTPUT_DIR]
+                    [--loglevel {DEBUG,INFO,WARNING,ERROR,CRITICAL}]
+
+Run Auditel Couchbase benchmarks
+
+options:
+  -h, --help            show this help message and exit
+  --warmup WARMUP       Number of warmup runs (Default: 1)
+  --runs RUNS           Number of timed runs (Default: 5)
+  --concurrency CONCURRENCY
+                        Parallel concurrency (Default: 1)
+  --host HOST           Couchbase host (overrides config) (Default: 127.0.0.1)
+  --username USERNAME   Couchbase username (Default: admin)
+  --password PASSWORD   Couchbase password (Default: admin1234)
+  --port PORT           Couchbase admin port (Default: 8091)
+  --output-dir OUTPUT_DIR
+                        Directory to write timestamped JSON results file to
+                        (Default: ./bench-results)
+  --loglevel {DEBUG,INFO,WARNING,ERROR,CRITICAL}
+                        Logging level (Default: INFO)
+```
+
 ### Metrics Collected
 
 The benchmark tool collects the following metrics for each query:

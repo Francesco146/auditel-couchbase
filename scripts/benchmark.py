@@ -55,7 +55,12 @@ def main():
         default="./bench-results",
         help="Directory to write timestamped JSON results file to (Default: ./bench-results)",
     )
-    parser.add_argument("--loglevel", default="INFO")
+    parser.add_argument(
+        "--loglevel",
+        default="INFO",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        help="Logging level (Default: INFO)",
+    )
 
     args = parser.parse_args()
 
