@@ -20,6 +20,7 @@ from auditel.config.settings import (  # type: ignore # noqa: E402
     AppConfig,
     CouchbaseConfig,
 )
+from auditel.utils.logging import setup_logging  # type: ignore # noqa: E402
 
 
 def main():
@@ -58,7 +59,8 @@ def main():
 
     args = parser.parse_args()
 
-    logging.basicConfig(level=getattr(logging, args.loglevel.upper(), logging.INFO))
+    log_level = getattr(logging, args.loglevel.upper(), logging.INFO)
+    setup_logging("auditel", level=log_level)
 
     config = AppConfig.default()
 
