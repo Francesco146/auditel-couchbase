@@ -2,52 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Optional
-
-
-@dataclass
-class Program:
-    """TV Program model."""
-
-    pid: int
-    genre: str
-    subgenre: str
-    title: Optional[str] = None
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Convert to dictionary for Couchbase storage."""
-        return {
-            "type": "program",
-            "pid": self.pid,
-            "genre": self.genre,
-            "subgenre": self.subgenre,
-        }
-
-    def get_key(self) -> str:
-        """Get document key for Couchbase."""
-        return f"program::{self.pid}"
-
-
-@dataclass
-class Channel:
-    """TV Channel model."""
-
-    id: int
-    title: str
-    lag: int = 0
-
-    def to_dict(self) -> Dict[str, Any]:
-        """Convert to dictionary for Couchbase storage."""
-        return {
-            "type": "channel",
-            "id": self.id,
-            "title": self.title,
-            "lag": self.lag,
-        }
-
-    def get_key(self) -> str:
-        """Get document key for Couchbase."""
-        return f"channel::{self.id}"
+from typing import Any, Dict, List
 
 
 @dataclass
@@ -129,8 +84,8 @@ class ViewingLog:
     time_slot: str
     day_of_week: str
     duration_seconds: int
-    program: Program
-    channel: Channel
+    program: Dict[str, Any]
+    channel: Dict[str, Any]
     user_id: int
     viewing_group: ViewingGroup
 
@@ -144,8 +99,8 @@ class ViewingLog:
             "time_slot": self.time_slot,
             "day_of_week": self.day_of_week,
             "duration_seconds": self.duration_seconds,
-            "program": self.program.to_dict(),
-            "channel": self.channel.to_dict(),
+            "program": self.program,
+            "channel": self.channel,
             "user_id": self.user_id,
             "viewing_group": {
                 "group_id": self.viewing_group.group_id,
@@ -157,4 +112,4 @@ class ViewingLog:
     def get_key(self) -> str:
         """Get document key for Couchbase."""
         date_part = self.starttime.strftime("%Y-%m-%d")
-        return f"vlog::{date_part}::{self.program.pid}::{self.viewing_group.group_id}::{self.id}"
+        return f"vlog::{date_part}::{self.program['pid']}::{self.viewing_group.group_id}::{self.id}"

@@ -79,7 +79,7 @@ class IndexManager:
             query = """
             SELECT idx.name as index_name, idx.keyspace_id as bucket_name
             FROM system:indexes idx
-            WHERE idx.keyspace_id IN ['programs', 'channels', 'users', 'viewing_logs']
+            WHERE idx.keyspace_id IN ['users', 'viewing_logs']
             """
             result = self.connection.sync_cluster.query(query)
 

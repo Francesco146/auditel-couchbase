@@ -259,8 +259,6 @@ graph TB
             end
             
             subgraph "Data Layer"
-                PR[ProgramProcessor]
-                CH[ChannelProcessor] 
                 UP[UserProcessor]
                 VL[ViewingLogProcessor]
                 CSV[CSVReader]
@@ -277,8 +275,6 @@ graph TB
         subgraph "Couchbase Cluster"
             CB[(Couchbase)]
             subgraph "Buckets"
-                PB[(programs<br/>128MB)]
-                CB_B[(channels<br/>128MB)]
                 UB[(users<br/>256MB)]  
                 VB[(viewing_logs<br/>4096MB)]
             end
@@ -286,18 +282,16 @@ graph TB
         
         subgraph "Data Sources"
             CSV1[epg_programs.csv<br/>21K records]
-            CSV2[epg_channels.csv<br/>220 records]
-            CSV3[user_demographics.csv<br/>13K records]
-            CSV4[user_preferences.csv]
-            CSV5[viewing_logs.csv<br/>1.7M+ records<br/>506MB+]
+            CSV2[epg_channels.csv<br/>218 records]
+            CSV3[user_demographic_features.csv<br/>13K records]
+            CSV4[user_preferences.csv<br/>115k records]
+            CSV5[log2_3min_groups_clean_timeslot_wdwe.csv<br/>5.4M records]
         end
     end
     
     APP --> HS
     APP --> IS
     APP --> BMK
-    IS --> PR
-    IS --> CH
     IS --> UP
     IS --> VL
     IS --> CSV
@@ -308,13 +302,11 @@ graph TB
     BM --> CB
     IM --> CB
     DO --> CB
-    CB --> PB
-    CB --> CB_B
     CB --> UB
     CB --> VB
     
-    CSV1 --> PR
-    CSV2 --> CH
+    CSV1 --> VL
+    CSV2 --> VL
     CSV3 --> UP
     CSV4 --> UP
     CSV5 --> VL
@@ -417,7 +409,7 @@ auditel-couchbase/
 │   │   ├── models.py               # Data models & schemas
 │   │   ├── readers.py              # CSV reading utilities
 │   │   └── processors.py           # Row processing logic
-│   ├── benchmark/                   # Benchmarking helpers
+│   ├── benchmark/                  # Benchmarking helpers
 │   │   ├── __init__.py
 │   │   └── benchmarker.py          # Benchmarker implementation and query set
 │   ├── services/                   # Business logic layer
@@ -465,17 +457,12 @@ INFO     auditel: 🚀 Starting Auditel Couchbase import
 INFO     auditel.services.health_service: 🔄 Waiting for Couchbase to be ready...
 INFO     auditel.services.health_service: ✅ Couchbase is ready!
 INFO     auditel.services.import_service: 🗃️ Setting up buckets...
-INFO     auditel.database.manager: ✅ Bucket 'programs' created!
 INFO     auditel.database.manager: ✅ Bucket 'users' created!
 INFO     auditel.database.manager: ✅ Bucket 'viewing_logs' created!
-INFO     auditel.database.manager: ✅ Bucket 'channels' created!
 INFO     auditel.database.manager: ⏳ Waiting for buckets to be ready...
 INFO     auditel: 📊 Starting data import phase...
-INFO     auditel.services.import_service: 📦 Starting import of 21,228 programs...
-Programs:  100%|██████████| 21.2k/21.2k [00:01<00:00, 17.1kdocs/s]
-INFO     auditel.services.import_service: ✅ Programs import completed: 21,228 records
-INFO     auditel.services.import_service: 📺 Starting import of 218 channels...
-INFO     auditel.services.import_service: ✅ Channels import completed: 218 records
+INFO     auditel.services.import_service: 📦 Loaded 21,228 programs from CSV
+INFO     auditel.services.import_service: 📺 Loaded 218 channels from CSV
 INFO     auditel.data.processors: 📊 Loaded preferences for 7,767 users
 INFO     auditel.services.import_service: 👥 Starting import of 13,664 users...
 Users:  100%|██████████| 13.7k/13.7k [00:01<00:00, 13.2kdocs/s]
@@ -504,8 +491,8 @@ INFO     auditel.database.index_manager: ✅ Index 'idx_program_genre_endtime_st
 INFO     auditel.database.index_manager: 🎉 All indexes have been built successfully!
 INFO     auditel: 🎉 Import and indexing completed successfully!
 INFO     auditel: ⏱️  Data import time: 33.06 minutes
-INFO     auditel: ⏱️  Index creation time: 1.49 minutes
-INFO     auditel: ⏱️  Total time: 34.61 minutes
+INFO     auditel: ⏱️  Index creation time: 24.10 minutes
+INFO     auditel: ⏱️  Total time: 57.16 minutes
 INFO     auditel.database.connection: 🔌 Couchbase connections closed
 INFO     auditel.benchmark.benchmarker: Benchmarker: waiting for required indexes to be online...
 INFO     auditel.benchmark.benchmarker: Index idx_endtime_starttime_channel is online
@@ -529,8 +516,6 @@ INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1
 
 | Bucket | Key Pattern | Example |
 |--------|-------------|---------|
-| Programs | `program::{pid}` | `program::244875` |
-| Channels | `channel::{id}` | `channel::8` |
 | Users | `user::{user_id}` | `user::1016` |
 | Viewing Logs | `vlog::{date}::{pid}::{group_id}::{log_id}` | `vlog::2003-02-08::366146::1333007::1851868` |
 
@@ -540,11 +525,9 @@ INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1
 
 | Component | RAM | Purpose |
 |-----------|-----|---------|
-| Programs Bucket | 128MB | Program catalog |
-| Channels Bucket | 128MB | Channel data |
 | Users Bucket | 256MB | User demographics |  
 | Viewing Logs Bucket | 4096MB | **Primary analytics** |
-| **Total** | **~4.5GB** | **Complete system** |
+| **Total** | **~4.3GB** | **Complete system** |
 
 ### Environment Variables
 
@@ -595,6 +578,7 @@ The benchmark results are saved in JSON format, containing detailed statistics f
 {
     "q1_efficient": {
         "query": "q1_efficient",
+        "description": "Q1 efficient - only returns ids",
         "metrics": {
             "runs": 5,
             "min": 1.2198061259996393,

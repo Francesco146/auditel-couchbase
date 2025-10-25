@@ -1,61 +1,16 @@
 """Data processors for converting CSV rows to Couchbase documents."""
 
+import csv
 import logging
 from datetime import datetime
 from typing import Any, Dict, List, Tuple
 
 from ..database.operations import DocumentOperations
 from .models import (
-    Channel,
-    Program,
     User,
     UserFamily,
     UserPreference,
 )
-
-
-class ProgramProcessor:
-    """Processes program CSV data."""
-
-    def __init__(self):
-        """Initialize program processor."""
-        self.logger = logging.getLogger(__name__)
-
-    def process_row(self, row: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
-        """
-        Process a single program row.
-
-        Args:
-            row: CSV row data
-
-        Returns:
-            Tuple of (document_key, document_dict)
-        """
-        program = Program(
-            pid=int(row["pid"]), genre=row["genre"], subgenre=row["subgenre"]
-        )
-        return program.get_key(), program.to_dict()
-
-
-class ChannelProcessor:
-    """Processes channel CSV data."""
-
-    def __init__(self):
-        """Initialize channel processor."""
-        self.logger = logging.getLogger(__name__)
-
-    def process_row(self, row: Dict[str, Any]) -> Tuple[str, Dict[str, Any]]:
-        """
-        Process a single channel row.
-
-        Args:
-            row: CSV row data
-
-        Returns:
-            Tuple of (document_key, document_dict)
-        """
-        channel = Channel(id=int(row["id"]), title=row["title"], lag=int(row["lag"]))
-        return channel.get_key(), channel.to_dict()
 
 
 class UserProcessor:
@@ -137,43 +92,101 @@ class UserProcessor:
 class ViewingLogProcessor:
     """Processes viewing log CSV data with denormalization."""
 
-    def __init__(self, connection_manager):
+    def __init__(self, connection_manager, programs_file: str, channels_file: str):
         """
         Initialize viewing log processor.
 
         Args:
             connection_manager: Database connection manager
+            programs_file: Path to programs CSV file
+            channels_file: Path to channels CSV file
         """
         self.logger = logging.getLogger(__name__)
 
-        # Create synchronous collections for lookups
+        # Create synchronous collection for user lookups
         sync_cluster = connection_manager.sync_cluster
-        self.programs_coll = sync_cluster.bucket("programs").default_collection()
-        self.channels_coll = sync_cluster.bucket("channels").default_collection()
         self.users_coll = sync_cluster.bucket("users").default_collection()
 
         # Document operations helper
         self.doc_ops = DocumentOperations()
+
+        # Load programs and channels from CSV files into memory
+        self.programs_data = self._load_programs(programs_file)
+        self.channels_data = self._load_channels(channels_file)
+
+        self.logger.info(f"📦 Loaded {len(self.programs_data):,} programs from CSV")
+        self.logger.info(f"📺 Loaded {len(self.channels_data):,} channels from CSV")
 
         # Caches for frequently accessed documents
         self.program_cache = {}
         self.channel_cache = {}
         self.user_cache = {}
 
+    def _load_programs(self, file_path: str) -> Dict[int, Dict[str, Any]]:
+        """
+        Load programs from CSV file into memory.
+
+        Args:
+            file_path: Path to programs CSV file
+
+        Returns:
+            Dictionary mapping pid to program data
+        """
+        programs = {}
+        try:
+            with open(file_path, newline="", encoding="utf-8") as f:
+                reader = csv.DictReader(f, delimiter=";")
+                for row in reader:
+                    pid = int(row["pid"])
+                    programs[pid] = {
+                        "pid": pid,
+                        "genre": row["genre"],
+                        "subgenre": row["subgenre"],
+                    }
+        except FileNotFoundError:
+            self.logger.error(f"❌ Programs file not found: {file_path}")
+        return programs
+
+    def _load_channels(self, file_path: str) -> Dict[int, Dict[str, Any]]:
+        """
+        Load channels from CSV file into memory.
+
+        Args:
+            file_path: Path to channels CSV file
+
+        Returns:
+            Dictionary mapping channel id to channel data
+        """
+        channels = {}
+        try:
+            with open(file_path, newline="", encoding="utf-8") as f:
+                reader = csv.DictReader(f, delimiter=";")
+                for row in reader:
+                    channel_id = int(row["id"])
+                    channels[channel_id] = {
+                        "id": channel_id,
+                        "title": row["title"],
+                        "lag": int(row["lag"]),
+                    }
+        except FileNotFoundError:
+            self.logger.error(f"❌ Channels file not found: {file_path}")
+        return channels
+
     def _get_program(self, pid: int) -> Dict[str, Any]:
         """Get program with caching."""
         if pid in self.program_cache:
             return self.program_cache[pid]
 
-        program = self.doc_ops.get_document(self.programs_coll, f"program::{pid}")
-
-        if program is None:
+        if pid in self.programs_data:
+            program = self.programs_data[pid]
+        else:
             self.logger.warning(f"Program not found: {pid}")
             program = {
                 "pid": pid,
                 "genre": "unknown",
                 "subgenre": "unknown",
             }
+
         self.program_cache[pid] = program
         return program
 
@@ -182,13 +195,12 @@ class ViewingLogProcessor:
         if channel_id in self.channel_cache:
             return self.channel_cache[channel_id]
 
-        channel = self.doc_ops.get_document(
-            self.channels_coll, f"channel::{channel_id}"
-        )
-
-        if channel is None:
+        if channel_id in self.channels_data:
+            channel = self.channels_data[channel_id]
+        else:
             self.logger.warning(f"Channel not found: {channel_id}")
             channel = {"id": channel_id, "title": "unknown", "lag": 0}
+
         self.channel_cache[channel_id] = channel
         return channel
 

@@ -8,8 +8,6 @@ from acouchbase.collection import Collection as AsyncCollection
 
 from ..config.settings import AppConfig
 from ..data.processors import (
-    ChannelProcessor,
-    ProgramProcessor,
     UserProcessor,
     ViewingLogProcessor,
 )
@@ -70,54 +68,8 @@ class ImportService:
         settings = self.config.import_settings
 
         # Import in dependency order
-        await self.import_programs(settings.programs_file)
-        await self.import_channels(settings.channels_file)
         await self.import_users(settings.users_file, settings.preferences_file)
         await self.import_viewing_logs(settings.viewing_logs_file)
-
-    async def import_programs(self, file_path: str) -> None:
-        """
-        Import programs from CSV file.
-
-        Args:
-            file_path: Path to programs CSV file
-        """
-        collection = self.connection.async_cluster.bucket(
-            "programs"
-        ).default_collection()
-        processor = ProgramProcessor()
-
-        total_rows = self.csv_reader.count_rows(file_path)
-        self.logger.info(f"📦 Starting import of {total_rows:,} programs...")
-
-        progress_bar = create_progress_bar(total_rows, "Programs")
-        await self._process_csv_file(
-            collection, file_path, processor.process_row, progress_bar
-        )
-
-        self.logger.info(f"✅ Programs import completed: {total_rows:,} records")
-
-    async def import_channels(self, file_path: str) -> None:
-        """
-        Import channels from CSV file.
-
-        Args:
-            file_path: Path to channels CSV file
-        """
-        collection = self.connection.async_cluster.bucket(
-            "channels"
-        ).default_collection()
-        processor = ChannelProcessor()
-
-        total_rows = self.csv_reader.count_rows(file_path)
-        self.logger.info(f"📺 Starting import of {total_rows:,} channels...")
-
-        progress_bar = create_progress_bar(total_rows, "Channels")
-        await self._process_csv_file(
-            collection, file_path, processor.process_row, progress_bar
-        )
-
-        self.logger.info(f"✅ Channels import completed: {total_rows:,} records")
 
     async def import_users(self, users_file: str, preferences_file: str) -> None:
         """
@@ -147,10 +99,15 @@ class ImportService:
         Args:
             file_path: Path to viewing logs CSV file
         """
+        settings = self.config.import_settings
         collection = self.connection.async_cluster.bucket(
             "viewing_logs"
         ).default_collection()
-        processor = ViewingLogProcessor(self.connection)
+        processor = ViewingLogProcessor(
+            self.connection,
+            settings.programs_file,
+            settings.channels_file,
+        )
 
         total_rows = self.csv_reader.count_rows(file_path)
         self.logger.info(f"📊 Starting import of {total_rows:,} viewing logs...")
