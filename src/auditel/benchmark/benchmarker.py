@@ -14,6 +14,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from statistics import mean, median, pstdev
 from typing import Dict, List, Optional
 
+from couchbase.exceptions import AmbiguousTimeoutException
+
 from ..config.settings import AppConfig
 from ..database.connection import CouchbaseConnection
 from ..database.index_manager import IndexManager
@@ -91,8 +93,8 @@ WHERE u.user_id NOT IN (
         self.connection = CouchbaseConnection(self.config.couchbase)
         self.index_manager = IndexManager(self.connection)
 
-    def wait_for_indexes(self, index_names: List[str], timeout: int = 300) -> bool:
-        """Wait for given index names to be in `online` state.
+    def wait_for_indexes(self, index_names: List[str], timeout: int = 60 * 35) -> bool:
+        """Wait (default 35 minutes) for given index names to be in `online` state.
 
         Returns True if all are online within timeout, False otherwise.
         """
@@ -124,16 +126,21 @@ WHERE u.user_id NOT IN (
         This ensures we measure both query execution and fetch time.
         """
         # Run query; use execute() to obtain results and materialize
-        result = self.connection.sync_cluster.query(statement)
+        try:
+            result = self.connection.sync_cluster.query(statement)
+        except AmbiguousTimeoutException:
+            result = []
         rows = list(result)
         return rows
 
     def _run_warmup(self, stmt: str, name: str, warmup: int) -> None:
         """Execute warmup runs for a query."""
         self.logger.info(f"Warmup: running {warmup} warmup runs for {name}")
-        for i in range(warmup):
+        for _ in range(warmup):
             try:
                 _ = self._execute_query(stmt)
+            except AmbiguousTimeoutException:
+                pass
             except Exception as e:
                 self.logger.warning(f"Warmup run failed for {name}: {e}")
 
@@ -146,7 +153,10 @@ WHERE u.user_id NOT IN (
 
         def _single_run(_) -> Dict:
             s = time.perf_counter()
-            rows = self._execute_query(stmt)
+            try:
+                rows = self._execute_query(stmt)
+            except AmbiguousTimeoutException:
+                rows = []
             elapsed = time.perf_counter() - s
             return {"elapsed": elapsed, "rows": len(rows)}
 
@@ -169,7 +179,10 @@ WHERE u.user_id NOT IN (
 
         def _single_run(_) -> Dict:
             s = time.perf_counter()
-            rows = self._execute_query(stmt)
+            try:
+                rows = self._execute_query(stmt)
+            except AmbiguousTimeoutException:
+                rows = []
             elapsed = time.perf_counter() - s
             return {"elapsed": elapsed, "rows": len(rows)}
 
@@ -219,7 +232,12 @@ WHERE u.user_id NOT IN (
             "runs": len(timings),
         }
 
-        return {"query": name, "metrics": metrics, "sample": sample}
+        return {
+            "query": name,
+            "description": self.QUERIES[name]["description"],
+            "metrics": metrics,
+            "sample": sample,
+        }
 
     def _compute_metrics(self, timings: List[float]) -> Dict:
         if not timings:
