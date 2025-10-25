@@ -204,9 +204,6 @@ class ViewingLogProcessor:
             self.logger.warning(f"User not found: {user_id}")
             user = {
                 "user_id": user_id,
-                "is_subscriber": False,
-                "gender": "unknown",
-                "age_class": 0,
             }
             self.user_cache[user_id] = user
         return user
@@ -258,9 +255,6 @@ class ViewingLogProcessor:
             "channel": channel_data,
             "user": {
                 "user_id": user_data["user_id"],
-                "is_subscriber": user_data["is_subscriber"],
-                "gender": user_data["gender"],
-                "age_class": user_data["age_class"],
             },
             "group_id": group_id,
         }
