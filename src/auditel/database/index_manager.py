@@ -214,7 +214,7 @@ class IndexManager:
         )
 
         built_indexes = set()
-        max_wait_time = 60 * 5  # 5 minutes max wait
+        max_wait_time = 60 * 35  # 35 minutes max wait
         start_time = time.time()
 
         while (
