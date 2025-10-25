@@ -268,5 +268,8 @@ $RECYCLE.BIN/
 
 # End of https://www.toptal.com/developers/gitignore/api/macos,windows,linux,python,visualstudiocode
 
-# Custom ignores for autidel-couchbase project
+# Custom ignores for auditel-couchbase project
 data-set/
+bench-results/
+*.drawio
+*.bkp
