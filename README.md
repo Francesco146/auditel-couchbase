@@ -255,6 +255,7 @@ graph TB
             subgraph "Service Layer" 
                 HS[HealthService]
                 IS[ImportService]
+                BMK[Benchmarker]
             end
             
             subgraph "Data Layer"
@@ -294,6 +295,7 @@ graph TB
     
     APP --> HS
     APP --> IS
+    APP --> BMK
     IS --> PR
     IS --> CH
     IS --> UP
@@ -328,6 +330,7 @@ sequenceDiagram
     participant Import as ImportService
     participant BucketMgr as BucketManager
     participant IndexMgr as IndexManager
+    participant Bench as Benchmarker
     participant CSV as CSVReader
     participant Processor as DataProcessors
     participant Couchbase as Couchbase Cluster
@@ -378,6 +381,14 @@ sequenceDiagram
     end
     
     Import-->>-App: Indexes Ready
+
+    %% Run benchmarks after indexes are ready
+    App->>+Bench: Run Benchmarks
+    Bench->>+IndexMgr: Wait for required indexes to be online
+    IndexMgr-->>-Bench: Indexes online
+    Bench->>+Docker: Write results to /app/bench-results (binded volume)
+    Bench-->>-App: Benchmarks complete
+
     App-->>-Docker: Success/Failure
 ```
 
@@ -406,6 +417,9 @@ auditel-couchbase/
 │   │   ├── models.py               # Data models & schemas
 │   │   ├── readers.py              # CSV reading utilities
 │   │   └── processors.py           # Row processing logic
+│   ├── benchmark/                   # Benchmarking helpers
+│   │   ├── __init__.py
+│   │   └── benchmarker.py          # Benchmarker implementation and query set
 │   ├── services/                   # Business logic layer
 │   │   ├── __init__.py
 │   │   ├── health_service.py       # Health checks
@@ -421,6 +435,8 @@ auditel-couchbase/
 │   ├── log2_3min_groups_clean_timeslot_wdwe.csv
 │   ├── user_demographic_features.csv
 │   └── user_preferences.csv
+├── scripts/                        # Utility scripts
+│   └── benchmark.py                # Simple CLI wrapper for benchmarker
 ├── main.py                         # Main entry point
 ├── requirements.txt                # Dependencies
 ├── Dockerfile                      # Container configuration
@@ -491,6 +507,20 @@ INFO     auditel: ⏱️  Data import time: 33.06 minutes
 INFO     auditel: ⏱️  Index creation time: 1.49 minutes
 INFO     auditel: ⏱️  Total time: 34.61 minutes
 INFO     auditel.database.connection: 🔌 Couchbase connections closed
+INFO     auditel.benchmark.benchmarker: Benchmarker: waiting for required indexes to be online...
+INFO     auditel.benchmark.benchmarker: Index idx_endtime_starttime_channel is online
+INFO     auditel.benchmark.benchmarker: Index idx_user_id is online
+INFO     auditel.benchmark.benchmarker: Index idx_program_genre_endtime_starttime_user_id is online
+INFO     auditel.benchmark.benchmarker: Index idx_viewing_logs_pid_group is online
+INFO     auditel.benchmark.benchmarker: Warmup: running 2 warmup runs for q1_efficient
+INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q1_efficient
+INFO     auditel.benchmark.benchmarker: Warmup: running 2 warmup runs for q1_full
+INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q1_full
+INFO     auditel.benchmark.benchmarker: Warmup: running 2 warmup runs for q2
+INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q2
+INFO     auditel.benchmark.benchmarker: Warmup: running 2 warmup runs for q3
+INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q3
+✅ Benchmark results written to: ./bench-results/bench_results_<timestamp>.json
 ```
 
 ## 📊 Data Processing Pipeline
@@ -529,4 +559,56 @@ DEBUG=false
 COUCHBASE_HOST=couchbase
 COUCHBASE_USERNAME=admin
 COUCHBASE_PASSWORD=admin1234
+```
+
+## ⚡ Benchmarking
+
+This repository includes a lightweight benchmark tool that runs a few representative queries and saves timing results to a JSON file.
+
+### Run it locally
+
+You can run the benchmark script after data import to measure query performance:
+
+```fish
+# example: 2 warmup runs, 5 timed runs, single-threaded
+python scripts/benchmark.py --warmup 2 --runs 5 --concurrency 1 --output-dir ./bench-results
+```
+
+### Metrics Collected
+
+The benchmark tool collects the following metrics for each query:
+
+1. Minimum Execution Time
+2. Maximum Execution Time
+3. Mean Execution Time
+4. Median Execution Time
+5. 95th Percentile Execution Time
+6. Standard Deviation
+7. Number of Runs
+8. Average Number of Rows Returned
+
+### Output Format
+
+The benchmark results are saved in JSON format, containing detailed statistics for each query executed. Example output:
+
+```json
+{
+    "q1_efficient": {
+        "query": "q1_efficient",
+        "metrics": {
+            "runs": 5,
+            "min": 1.2198061259996393,
+            "max": 2.108760459000223,
+            "mean": 1.673667025800205,
+            "median": 1.692894876000537,
+            "p95": 2.069247376000021,
+            "stddev": 0.37656282304487226
+        },
+        "sample": {
+            "rows_mean": 25920,
+            "runs": 5
+        }
+    },
+    // ...
+}
 ```
