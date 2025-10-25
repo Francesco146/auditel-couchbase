@@ -62,9 +62,9 @@ class IndexManager:
                 statement="CREATE INDEX idx_user_id ON users(user_id)",
             ),
             IndexConfig(
-                name="idx_program_genre_endtime_starttime_user",
+                name="idx_program_genre_endtime_starttime_user_id",
                 bucket="viewing_logs",
-                statement="CREATE INDEX idx_program_genre_endtime_starttime_user ON viewing_logs((program.genre), endtime, starttime, user)",
+                statement="CREATE INDEX idx_program_genre_endtime_starttime_user_id ON viewing_logs((program.genre), endtime, starttime, user_id)",
             ),
         ]
 

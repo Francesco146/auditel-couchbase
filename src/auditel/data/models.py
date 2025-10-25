@@ -131,7 +131,7 @@ class ViewingLog:
     duration_seconds: int
     program: Program
     channel: Channel
-    user: User
+    user_id: int
     viewing_group: ViewingGroup
 
     def to_dict(self) -> Dict[str, Any]:
@@ -146,12 +146,7 @@ class ViewingLog:
             "duration_seconds": self.duration_seconds,
             "program": self.program.to_dict(),
             "channel": self.channel.to_dict(),
-            "user": {
-                "user_id": self.user.user_id,
-                "is_subscriber": self.user.is_subscriber,
-                "gender": self.user.gender,
-                "age_class": self.user.age_class,
-            },
+            "user_id": self.user_id,
             "viewing_group": {
                 "group_id": self.viewing_group.group_id,
                 "group_size": self.viewing_group.group_size,

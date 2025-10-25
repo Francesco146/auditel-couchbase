@@ -104,12 +104,7 @@ Sample Output:
                 "starttime": "2002-12-23 13:31:00",
                 "time_slot": "DayTime",
                 "type": "viewing_log",
-                "user": {
-                    "age_class": 8,
-                    "gender": "1",
-                    "is_subscriber": false,
-                    "user_id": 2450
-                },
+                "user_id": 2450,
                 "group_id": 1921589,
             },
             // ...
@@ -184,20 +179,20 @@ Plan:
 
 ### Q3: Find users who didn't watch specific genre
 
-The query selects all users who **have never watched `sports` programs** between `2000` and `2008`, comparing the user table with the viewing logs using a subquery with `NOT IN`. The `idx_user_id` index allows for efficient coverage of the search and unique identification of users, while the `idx_program_genre_endtime_starttime_user` index was designed as a complete covering index for the subquery, optimizing filters on genre and time intervals and directly returning the `user` field. The design choices aim to reduce access to raw data, transforming the operation into a set difference between the total set of users and those who meet the display condition, with a linear and efficient logical flow.
+The query selects all users who **have never watched `sports` programs** between `2000` and `2008`, comparing the user table with the viewing logs using a subquery with `NOT IN`. The `idx_user_id` index allows for efficient coverage of the search and unique identification of users, while the `idx_program_genre_endtime_starttime_user_id` index was designed as a complete covering index for the subquery, optimizing filters on genre and time intervals and directly returning the `user_id` field. The design choices aim to reduce access to raw data, transforming the operation into a set difference between the total set of users and those who meet the display condition, with a linear and efficient logical flow.
 
 ```sql
 -- Index 1:
 CREATE INDEX idx_user_id ON users(user_id);
 
 -- Index 2:
-CREATE INDEX idx_program_genre_endtime_starttime_user ON viewing_logs((program.genre), endtime, starttime, user);
+CREATE INDEX idx_program_genre_endtime_starttime_user_id ON viewing_logs((program.genre), endtime, starttime, user_id);
 
 -- Query:
 SELECT u AS utente
 FROM users u
 WHERE u.user_id NOT IN (
-    SELECT RAW vl.`user`.user_id
+    SELECT RAW vl.user_id
     FROM viewing_logs vl
     WHERE vl.program.genre = "sport"
         AND vl.starttime >= "2000-01-01 00:00:00"
@@ -239,7 +234,7 @@ Sample Output:
 Statistics:
 
 - **Execution Time**: ~1s
-- **Index Used**: `idx_user_id`, `idx_program_genre_endtime_starttime_user`
+- **Index Used**: `idx_user_id`, `idx_program_genre_endtime_starttime_user_id`
 - **Documents Returned**: 6,380 docs
 - **Bytes Returned**: 3,843,512 bytes
 
@@ -477,7 +472,7 @@ INFO     auditel.database.index_manager: 🔍 Creating database indexes...
 INFO     auditel.database.index_manager: 📝 Index 'idx_viewing_logs_pid_group' needs to be created
 INFO     auditel.database.index_manager: 📝 Index 'idx_endtime_starttime_channel' needs to be created
 INFO     auditel.database.index_manager: 📝 Index 'idx_user_id' needs to be created
-INFO     auditel.database.index_manager: 📝 Index 'idx_program_genre_endtime_starttime_user' needs to be created
+INFO     auditel.database.index_manager: 📝 Index 'idx_program_genre_endtime_starttime_user_id' needs to be created
 INFO     auditel.database.index_manager: 🔨 Creating index: idx_viewing_logs_pid_group
 Creating Indexes:  25%|██▌       | 1.00/4.00 [01:15<03:45, 75.0s/idx]
 INFO     auditel.database.index_manager: ✅ Index 'idx_viewing_logs_pid_group' is now built
@@ -487,9 +482,9 @@ INFO     auditel.database.index_manager: ✅ Index 'idx_endtime_starttime_channe
 INFO     auditel.database.index_manager: 🔨 Creating index: idx_user_id
 Creating Indexes:  75%|███████▌  | 3.00/4.00 [03:45<01:15, 75.0s/idx]
 INFO     auditel.database.index_manager: ✅ Index 'idx_user_id' is now built
-INFO     auditel.database.index_manager: 🔨 Creating index: idx_program_genre_endtime_starttime_user
+INFO     auditel.database.index_manager: 🔨 Creating index: idx_program_genre_endtime_starttime_user_id
 Creating Indexes: 100%|██████████| 4.00/4.00 [05:00<00:00, 75.0s/idx]
-INFO     auditel.database.index_manager: ✅ Index 'idx_program_genre_endtime_starttime_user' is now built
+INFO     auditel.database.index_manager: ✅ Index 'idx_program_genre_endtime_starttime_user_id' is now built
 INFO     auditel.database.index_manager: 🎉 All indexes have been built successfully!
 INFO     auditel: 🎉 Import and indexing completed successfully!
 INFO     auditel: ⏱️  Data import time: 33.06 minutes

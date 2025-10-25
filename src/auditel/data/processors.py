@@ -253,9 +253,7 @@ class ViewingLogProcessor:
             "duration_seconds": duration,
             "program": program_data,
             "channel": channel_data,
-            "user": {
-                "user_id": user_data["user_id"],
-            },
+            "user_id": user_data["user_id"],
             "group_id": group_id,
         }
 
