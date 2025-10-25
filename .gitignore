@@ -273,3 +273,4 @@ data-set/
 bench-results/
 *.drawio
 *.bkp
+.github/
