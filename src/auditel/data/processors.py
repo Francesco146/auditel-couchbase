@@ -173,7 +173,6 @@ class ViewingLogProcessor:
                 "pid": pid,
                 "genre": "unknown",
                 "subgenre": "unknown",
-                "title": "unknown",
             }
         self.program_cache[pid] = program
         return program

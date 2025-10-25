@@ -56,8 +56,10 @@ services:
             - ./src:/app/src:ro
             - ./main.py:/app/main.py:ro
             - ./requirements.txt:/app/requirements.txt:ro
+            - ./bench-results:/app/bench-results:rw
         environment:
             DOCKER_HEALTHCHECK: "true"
+            BENCH_OUTPUT_DIR: "/app/bench-results"
         command: ["python", "main.py"]
         restart: "no"
 
