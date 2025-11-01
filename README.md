@@ -476,23 +476,22 @@ INFO     auditel.database.index_manager: 📝 Index 'idx_viewing_logs_pid_group'
 INFO     auditel.database.index_manager: 📝 Index 'idx_endtime_starttime_channel' needs to be created
 INFO     auditel.database.index_manager: 📝 Index 'idx_user_id' needs to be created
 INFO     auditel.database.index_manager: 📝 Index 'idx_program_genre_endtime_starttime_user_id' needs to be created
-INFO     auditel.database.index_manager: 🔨 Creating index: idx_viewing_logs_pid_group
-Creating Indexes:  25%|██▌       | 1.00/4.00 [01:15<03:45, 75.0s/idx]
-INFO     auditel.database.index_manager: ✅ Index 'idx_viewing_logs_pid_group' is now built
-INFO     auditel.database.index_manager: 🔨 Creating index: idx_endtime_starttime_channel
-Creating Indexes:  50%|█████     | 2.00/4.00 [02:30<02:30, 75.0s/idx]
-INFO     auditel.database.index_manager: ✅ Index 'idx_endtime_starttime_channel' is now built
-INFO     auditel.database.index_manager: 🔨 Creating index: idx_user_id
-Creating Indexes:  75%|███████▌  | 3.00/4.00 [03:45<01:15, 75.0s/idx]
+INFO     auditel.database.index_manager: 📋 Indexes created with deferred building
+INFO     auditel.database.index_manager: 🔨 Building deferred indexes...
+INFO     auditel.database.index_manager: 🔨 Building 3 indexes for bucket 'viewing_logs'...
+INFO     auditel.database.index_manager: ✅ Started building indexes for 'viewing_logs'
+INFO     auditel.database.index_manager: 🔨 Building 1 indexes for bucket 'users'...
+INFO     auditel.database.index_manager: ✅ Started building indexes for 'users'
+INFO     auditel.database.index_manager: ⏳ Waiting for indexes to be built...
 INFO     auditel.database.index_manager: ✅ Index 'idx_user_id' is now built
-INFO     auditel.database.index_manager: 🔨 Creating index: idx_program_genre_endtime_starttime_user_id
-Creating Indexes: 100%|██████████| 4.00/4.00 [05:00<00:00, 75.0s/idx]
+INFO     auditel.database.index_manager: ✅ Index 'idx_viewing_logs_pid_group' is now built
+INFO     auditel.database.index_manager: ✅ Index 'idx_endtime_starttime_channel' is now built
 INFO     auditel.database.index_manager: ✅ Index 'idx_program_genre_endtime_starttime_user_id' is now built
 INFO     auditel.database.index_manager: 🎉 All indexes have been built successfully!
 INFO     auditel: 🎉 Import and indexing completed successfully!
 INFO     auditel: ⏱️  Data import time: 33.06 minutes
-INFO     auditel: ⏱️  Index creation time: 24.10 minutes
-INFO     auditel: ⏱️  Total time: 57.16 minutes
+INFO     auditel: ⏱️  Index creation time: 8.34 minutes
+INFO     auditel: ⏱️  Total time: 41.40 minutes
 INFO     auditel.database.connection: 🔌 Couchbase connections closed
 INFO     auditel.benchmark.benchmarker: Benchmarker: waiting for required indexes to be online...
 INFO     auditel.benchmark.benchmarker: Index idx_endtime_starttime_channel is online

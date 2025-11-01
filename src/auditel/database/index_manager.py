@@ -17,7 +17,9 @@ from .connection import CouchbaseConnection
 class IndexConfig:
     """Configuration for a single index."""
 
-    def __init__(self, name: str, bucket: str, statement: str):
+    def __init__(
+        self, name: str, bucket: str, statement: str, defer_build: bool = False
+    ):
         """
         Initialize index configuration.
 
@@ -25,10 +27,12 @@ class IndexConfig:
             name: Index name
             bucket: Bucket name the index belongs to
             statement: CREATE INDEX N1QL statement
+            defer_build: Whether to defer index building
         """
         self.name = name
         self.bucket = bucket
         self.statement = statement
+        self.defer_build = defer_build
 
 
 class IndexManager:
@@ -44,27 +48,31 @@ class IndexManager:
         self.connection = connection
         self.logger = logging.getLogger(__name__)
 
-        # Define required indexes
+        # Define required indexes with deferred building for performance
         self.required_indexes = [
             IndexConfig(
                 name="idx_viewing_logs_pid_group",
                 bucket="viewing_logs",
-                statement="CREATE INDEX idx_viewing_logs_pid_group ON viewing_logs (program.pid, group_id, id)",
+                statement="CREATE INDEX idx_viewing_logs_pid_group ON viewing_logs(program.pid, group_id, id) WITH {'defer_build': true}",
+                defer_build=True,
             ),
             IndexConfig(
                 name="idx_endtime_starttime_channel",
                 bucket="viewing_logs",
-                statement="CREATE INDEX idx_endtime_starttime_channel ON viewing_logs(endtime, starttime, channel)",
+                statement="CREATE INDEX idx_endtime_starttime_channel ON viewing_logs(endtime, starttime, channel) WITH {'defer_build': true}",
+                defer_build=True,
             ),
             IndexConfig(
                 name="idx_user_id",
                 bucket="users",
-                statement="CREATE INDEX idx_user_id ON users(user_id)",
+                statement="CREATE INDEX idx_user_id ON users(user_id) WITH {'defer_build': true}",
+                defer_build=True,
             ),
             IndexConfig(
                 name="idx_program_genre_endtime_starttime_user_id",
                 bucket="viewing_logs",
-                statement="CREATE INDEX idx_program_genre_endtime_starttime_user_id ON viewing_logs((program.genre), endtime, starttime, user_id)",
+                statement="CREATE INDEX idx_program_genre_endtime_starttime_user_id ON viewing_logs((program.genre), endtime, starttime, user_id) WITH {'defer_build': true}",
+                defer_build=True,
             ),
         ]
 
@@ -125,8 +133,13 @@ class IndexManager:
             self.logger.warning(f"⚠️ Error checking index {index_name}: {e}")
             return False
 
-    def create_indexes(self) -> None:
-        """Create all required indexes."""
+    def create_indexes(self, defer_build: bool = True) -> None:
+        """Create all required indexes.
+
+        Args:
+            defer_build: If True, creates indexes with deferred building (faster for bulk imports).
+                        Caller must call build_deferred_indexes() after data import.
+        """
         self.logger.info("🔍 Creating database indexes...")
 
         indexes_to_create = self._filter_indexes_to_create()
@@ -145,8 +158,13 @@ class IndexManager:
 
         progress_bar.close()
 
-        if created_indexes:
+        # Only wait for immediate builds (non-deferred indexes)
+        if not defer_build and created_indexes:
             self._wait_for_indexes_to_build(created_indexes)
+        elif defer_build:
+            self.logger.info(
+                "📋 Indexes created with deferred building"
+            )
 
     def _filter_indexes_to_create(self) -> List[IndexConfig]:
         """Filter indexes that need to be created."""
@@ -265,3 +283,86 @@ class IndexManager:
             self.logger.warning(
                 "You may need to wait longer, you can check the Couchbase UI for index status."
             )
+
+    def build_deferred_indexes(self) -> None:
+        """Build all deferred indexes in a single operation (much faster than building during creation)."""
+        self.logger.info("🔨 Building deferred indexes...")
+
+        # Check which indexes need building
+        indexes_to_build_by_bucket = self._get_indexes_needing_build()
+
+        if not indexes_to_build_by_bucket:
+            self.logger.info("✅ All indexes are already built")
+            return
+
+        # Build all indexes per bucket in one command
+        for bucket_name, index_names in indexes_to_build_by_bucket.items():
+            self._build_indexes_for_bucket(bucket_name, index_names)
+
+        # Wait for all indexes to be built
+        all_index_names = [name for names in indexes_to_build_by_bucket.values() for name in names]
+        if all_index_names:
+            self._wait_for_indexes_to_build(all_index_names)
+
+    def _get_indexes_needing_build(self) -> Dict[str, List[str]]:
+        """Get indexes that exist but need building, grouped by bucket."""
+        indexes_by_bucket = {}
+
+        for index_config in self.required_indexes:
+            if index_config.defer_build:
+                # Check if index exists but is not built
+                if self._index_exists_but_not_built(index_config.name, index_config.bucket):
+                    if index_config.bucket not in indexes_by_bucket:
+                        indexes_by_bucket[index_config.bucket] = []
+                    indexes_by_bucket[index_config.bucket].append(index_config.name)
+
+        return indexes_by_bucket
+
+    def _index_exists_but_not_built(self, index_name: str, bucket_name: str) -> bool:
+        """Check if an index exists but is not yet built (deferred state)."""
+        try:
+            query = f"""
+            SELECT idx.state
+            FROM system:indexes idx
+            WHERE idx.name = '{index_name}' AND idx.keyspace_id = '{bucket_name}'
+            """
+            result = self.connection.sync_cluster.query(query)
+            rows = list(result)
+
+            if not rows:
+                return False
+
+            state = rows[0]["state"]
+            # States: 'deferred', 'building', 'online'
+            return state in ['deferred', 'building']
+        except Exception as e:
+            self.logger.warning(f"⚠️ Error checking index {index_name}: {e}")
+            return False
+
+    def _build_indexes_for_bucket(
+        self, bucket_name: str, index_names: List[str]
+    ) -> None:
+        """Build multiple deferred indexes for a bucket in one operation."""
+        try:
+            # Build all indexes for this bucket at once
+            index_list = ", ".join(index_names)
+            build_statement = f"BUILD INDEX ON {bucket_name}({index_list})"
+
+            self.logger.info(
+                f"🔨 Building {len(index_names)} indexes for bucket '{bucket_name}'..."
+            )
+            self.connection.sync_cluster.query(build_statement).execute()
+            self.logger.info(f"✅ Started building indexes for '{bucket_name}'")
+        except Exception as e:
+            # If batch build fails, try building individually
+            self.logger.warning(
+                f"⚠️ Batch build failed for '{bucket_name}', trying individually: {e}"
+            )
+            for index_name in index_names:
+                try:
+                    build_statement = f"BUILD INDEX ON {bucket_name}({index_name})"
+                    self.connection.sync_cluster.query(build_statement).execute()
+                except Exception as individual_error:
+                    self.logger.error(
+                        f"❌ Failed to build index '{index_name}': {individual_error}"
+                    )

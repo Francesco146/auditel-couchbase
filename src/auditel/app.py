@@ -41,19 +41,33 @@ class AuditelApp:
             # Set up buckets
             should_import = await self.import_service.setup_buckets()
             import_time = 0
+            index_time = 0
 
             if should_import:
+                # Create deferred indexes before import
+                self.logger.info("🔍 Creating deferred indexes...")
+                index_create_start = time.time()
+                self.import_service.create_deferred_indexes()
+                index_create_time = time.time() - index_create_start
+                self.logger.info(f"⏱️  Index definitions created in {index_create_time:.2f} seconds")
+
                 # Import all data
                 self.logger.info("📊 Starting data import phase...")
                 import_start_time = time.time()
                 await self.import_service.import_all_data()
                 import_time = time.time() - import_start_time
 
-            # Create indexes
-            self.logger.info("🔍 Starting index creation phase...")
-            index_start_time = time.time()
-            self.import_service.create_indexes()
-            index_time = time.time() - index_start_time
+                # Build indexes after import
+                self.logger.info("🔨 Building indexes from imported data...")
+                index_build_start = time.time()
+                self.import_service.build_indexes()
+                index_time = time.time() - index_build_start
+            else:
+                # Just ensure indexes exist and are built
+                self.logger.info("🔍 Verifying indexes...")
+                index_start_time = time.time()
+                self.import_service.verify_indexes()
+                index_time = time.time() - index_start_time
 
             total_time = time.time() - total_start_time
             self._log_completion_times(import_time, index_time, total_time)
@@ -78,8 +92,10 @@ class AuditelApp:
                 return f"{seconds / 60:.2f} minutes"
 
         self.logger.info("🎉 Import and indexing completed successfully!")
-        self.logger.info(f"⏱️  Data import time: {format_time(import_time)}")
-        self.logger.info(f"⏱️  Index creation time: {format_time(index_time)}")
+        if import_time > 0:
+            self.logger.info(f"⏱️  Data import time: {format_time(import_time)}")
+        if index_time > 0:
+            self.logger.info(f"⏱️  Index building time: {format_time(index_time)}")
         self.logger.info(f"⏱️  Total time: {format_time(total_time)}")
 
     def get_status(self) -> dict:

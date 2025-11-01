@@ -119,9 +119,20 @@ class ImportService:
 
         self.logger.info(f"✅ Viewing logs import completed: {total_rows:,} records")
 
-    def create_indexes(self) -> None:
-        """Create database indexes for analytics queries."""
-        self.index_manager.create_indexes()
+    def create_deferred_indexes(self) -> None:
+        """Create index definitions with deferred building (fast, no data scanning)."""
+        self.index_manager.create_indexes(defer_build=True)
+
+    def build_indexes(self) -> None:
+        """Build all deferred indexes in one pass (much faster than building during creation)."""
+        self.index_manager.build_deferred_indexes()
+
+    def verify_indexes(self) -> None:
+        """Verify all indexes exist and are built (for when data already exists)."""
+        # First ensure indexes are created
+        self.index_manager.create_indexes(defer_build=True)
+        # Then build any that need building
+        self.index_manager.build_deferred_indexes()
 
     async def _process_csv_file(
         self,
