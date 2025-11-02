@@ -267,7 +267,7 @@ graph TB
             subgraph "Database Layer"
                 CONN[CouchbaseConnection]
                 BM[BucketManager]
-                IM[IndexManager]
+                IM[IndexManager<br/>Deferred Build]
                 DO[DocumentOperations]
             end
         end
@@ -278,6 +278,9 @@ graph TB
                 UB[(users<br/>256MB)]  
                 VB[(viewing_logs<br/>4096MB)]
             end
+            subgraph "Indexes"
+                IDX[Deferred Indexes<br/>Built After Import]
+            end
         end
         
         subgraph "Data Sources"
@@ -286,6 +289,11 @@ graph TB
             CSV3[user_demographic_features.csv<br/>13K records]
             CSV4[user_preferences.csv<br/>115k records]
             CSV5[log2_3min_groups_clean_timeslot_wdwe.csv<br/>5.4M records]
+        end
+        
+        subgraph "Benchmark Phases"
+            B1[Phase 1: Without Indexes<br/>30min timeout]
+            B2[Phase 2: With Indexes<br/>5min timeout]
         end
     end
     
@@ -301,9 +309,14 @@ graph TB
     CONN --> DO
     BM --> CB
     IM --> CB
+    IM --> IDX
     DO --> CB
     CB --> UB
     CB --> VB
+    BMK --> B1
+    BMK --> B2
+    B1 --> CB
+    B2 --> CB
     
     CSV1 --> VL
     CSV2 --> VL
@@ -340,6 +353,15 @@ sequenceDiagram
     BucketMgr-->>-Import: Setup Complete
     Import-->>-App: Buckets Ready
     
+    App->>+Import: Create Deferred Indexes
+    Import->>+IndexMgr: Create Index Definitions
+    loop For Each Index
+        IndexMgr->>+Couchbase: CREATE INDEX WITH defer_build
+        Couchbase-->>-IndexMgr: Index Definition Created (not built)
+    end
+    IndexMgr-->>-Import: Index Definitions Ready
+    Import-->>-App: Deferred Indexes Created
+    
     App->>+Import: Import All Data
     
     loop For Each Data Type
@@ -359,27 +381,34 @@ sequenceDiagram
     
     Import-->>-App: Import Complete
     
-    App->>+Import: Create Indexes
-    Import->>+IndexMgr: Check Existing Indexes
-    IndexMgr->>+Couchbase: Query System Indexes
-    Couchbase-->>-IndexMgr: Index Status
-    IndexMgr-->>-Import: Indexes to Create
+    App->>+Bench: Run Benchmarks WITHOUT Indexes
+    Note over Bench: Phase 1: No indexes (30min timeout)
+    Bench->>+Couchbase: Execute Queries (full scans)
+    Couchbase-->>-Bench: Query Results
+    Bench->>+Docker: Write no_indexes_*.json
+    Bench-->>-App: Benchmark Phase 1 Complete
     
-    loop For Each Missing Index
-        Import->>+IndexMgr: Create Index
-        IndexMgr->>+Couchbase: CREATE INDEX Statement
-        Couchbase-->>-IndexMgr: Index Created
-        IndexMgr-->>-Import: Index Status
+    App->>+Import: Build Deferred Indexes
+    Import->>+IndexMgr: Build All Deferred Indexes
+    IndexMgr->>+Couchbase: BUILD INDEX (batch operation)
+    Couchbase-->>-IndexMgr: Building Started
+    
+    loop Wait for Indexes
+        IndexMgr->>+Couchbase: Check Index Status
+        Couchbase-->>-IndexMgr: Building/Online Status
     end
     
+    IndexMgr-->>-Import: All Indexes Built
     Import-->>-App: Indexes Ready
-
-    %% Run benchmarks after indexes are ready
-    App->>+Bench: Run Benchmarks
-    Bench->>+IndexMgr: Wait for required indexes to be online
-    IndexMgr-->>-Bench: Indexes online
-    Bench->>+Docker: Write results to /app/bench-results (binded volume)
-    Bench-->>-App: Benchmarks complete
+    
+    App->>+Bench: Run Benchmarks WITH Indexes
+    Note over Bench: Phase 2: With indexes (5min timeout)
+    Bench->>+IndexMgr: Wait for Indexes Online
+    IndexMgr-->>-Bench: All Indexes Online
+    Bench->>+Couchbase: Execute Queries (using indexes)
+    Couchbase-->>-Bench: Query Results
+    Bench->>+Docker: Write with_indexes_*.json
+    Bench-->>-App: Benchmark Phase 2 Complete
 
     App-->>-Docker: Success/Failure
 ```
@@ -387,6 +416,45 @@ sequenceDiagram
 ### Original Auditel UML Design
 
 ![Couchbase Database Design](imgs/UML%20Auditel.png)
+
+## 🎯 Index Building & Benchmarking Strategy
+
+The application implements a **deferred index building strategy** for optimal performance:
+
+### Deferred Index Creation
+
+1. **Before Data Import**: Index definitions are created with `defer_build: true`
+   - Fast operation (~0.3 seconds for 4 indexes)
+   - No data scanning or building occurs
+   - Index structures are prepared but not populated
+
+2. **During Data Import**: Data is imported without index overhead
+   - Faster import speeds (no real-time index updates)
+   - All 5.4M+ viewing logs imported efficiently
+
+3. **After Data Import**: Indexes are built in a single batch operation
+   - Much faster than building during creation (~8 minutes vs. 24+ minutes)
+   - All data is already in place for efficient index building
+
+### Two-Phase Benchmarking
+
+The system runs benchmarks in **two distinct phases** to measure index impact:
+
+#### Phase 1: Without Indexes
+
+- **Timing**: After data import, before index building
+- **Query Timeout**: 30 minutes (queries perform full collection scans)
+- **Purpose**: Establish baseline performance without indexes
+- **Output**: `no_indexes_bench_results_*.json`
+
+#### Phase 2: With Indexes  
+
+- **Timing**: After all indexes are built and online
+- **Query Timeout**: 5 minutes (queries use index-optimized paths)
+- **Purpose**: Measure performance improvements from indexes
+- **Output**: `with_indexes_bench_results_*.json`
+
+This approach provides clear metrics on index effectiveness.
 
 ## 📂 Project Structure
 
@@ -452,7 +520,7 @@ docker compose up
 
 ## 🏁 Import Process Output
 
-```bash
+```console
 INFO     auditel: 🚀 Starting Auditel Couchbase import
 INFO     auditel.services.health_service: 🔄 Waiting for Couchbase to be ready...
 INFO     auditel.services.health_service: ✅ Couchbase is ready!
@@ -460,53 +528,79 @@ INFO     auditel.services.import_service: 🗃️ Setting up buckets...
 INFO     auditel.database.manager: ✅ Bucket 'users' created!
 INFO     auditel.database.manager: ✅ Bucket 'viewing_logs' created!
 INFO     auditel.database.manager: ⏳ Waiting for buckets to be ready...
+INFO     auditel: 🔍 Creating deferred indexes...
+INFO     auditel.database.index_manager: 🔍 Creating database indexes...
+INFO     auditel.database.index_manager: 📝 Index 'idx_viewing_logs_pid_group' needs to be created
+INFO     auditel.database.index_manager: 🔨 Creating index: idx_viewing_logs_pid_group
+Creating Indexes: 100%|██████████| 4/4 [00:00<00:00, 125.43idx/s]
+INFO     auditel.database.index_manager: 📝 Index 'idx_endtime_starttime_channel' needs to be created
+INFO     auditel.database.index_manager: 🔨 Creating index: idx_endtime_starttime_channel
+INFO     auditel.database.index_manager: 📝 Index 'idx_user_id' needs to be created
+INFO     auditel.database.index_manager: 🔨 Creating index: idx_user_id
+INFO     auditel.database.index_manager: 📝 Index 'idx_program_genre_endtime_starttime_user_id' needs to be created
+INFO     auditel.database.index_manager: 🔨 Creating index: idx_program_genre_endtime_starttime_user_id
+INFO     auditel.database.index_manager: 📋 Indexes created with deferred building
+INFO     auditel: ⏱️  Index definitions created in 0.32 seconds
 INFO     auditel: 📊 Starting data import phase...
 INFO     auditel.services.import_service: 📦 Loaded 21,228 programs from CSV
 INFO     auditel.services.import_service: 📺 Loaded 218 channels from CSV
 INFO     auditel.data.processors: 📊 Loaded preferences for 7,767 users
 INFO     auditel.services.import_service: 👥 Starting import of 13,664 users...
-Users:  100%|██████████| 13.7k/13.7k [00:01<00:00, 13.2kdocs/s]
+Users:  100%|██████████| 13.7k/13.7k [00:01<00:00, 12.8kdocs/s]
 INFO     auditel.services.import_service: ✅ Users import completed: 13,664 records
 INFO     auditel.services.import_service: 📊 Starting import of 5,424,255 viewing logs...
-Viewing Logs: 100%|█████████▉| 5.42M/5.42M [32:58<00:00, 3.85kdocs/s]
+Viewing Logs: 100%|█████████▉| 5.42M/5.42M [31:42<00:00, 2.85kdocs/s]
 INFO     auditel.services.import_service: ✅ Viewing logs import completed: 5,424,255 records
-INFO     auditel: 🔍 Starting index creation phase...
-INFO     auditel.database.index_manager: 🔍 Creating database indexes...
-INFO     auditel.database.index_manager: 📝 Index 'idx_viewing_logs_pid_group' needs to be created
-INFO     auditel.database.index_manager: 📝 Index 'idx_endtime_starttime_channel' needs to be created
-INFO     auditel.database.index_manager: 📝 Index 'idx_user_id' needs to be created
-INFO     auditel.database.index_manager: 📝 Index 'idx_program_genre_endtime_starttime_user_id' needs to be created
-INFO     auditel.database.index_manager: 📋 Indexes created with deferred building
+INFO     auditel: 🏁 Checking if 'without indexes' benchmark should run...
+INFO     auditel: 🏁 Running benchmarks WITHOUT indexes...
+INFO     auditel.benchmark.benchmarker: ⏱️  Query timeout set to 30.00 minutes
+INFO     auditel.benchmark.benchmarker: Skipping index wait - benchmarking without indexes
+INFO     auditel.benchmark.benchmarker: Warmup: running 1 warmup runs for q1_efficient
+INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q1_efficient
+INFO     auditel.benchmark.benchmarker: Warmup: running 1 warmup runs for q1_full
+INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q1_full
+INFO     auditel.benchmark.benchmarker: Warmup: running 1 warmup runs for q2
+INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q2
+INFO     auditel.benchmark.benchmarker: Warmup: running 1 warmup runs for q3
+INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q3
+INFO     auditel.benchmark.benchmarker: ✅ Benchmark results saved to: bench-results/no_indexes_bench_results_....json
+INFO     auditel.benchmark.benchmarker: ✅ Benchmark without indexes completed successfully
+INFO     auditel: 🔨 Building indexes from imported data...
 INFO     auditel.database.index_manager: 🔨 Building deferred indexes...
 INFO     auditel.database.index_manager: 🔨 Building 3 indexes for bucket 'viewing_logs'...
 INFO     auditel.database.index_manager: ✅ Started building indexes for 'viewing_logs'
 INFO     auditel.database.index_manager: 🔨 Building 1 indexes for bucket 'users'...
 INFO     auditel.database.index_manager: ✅ Started building indexes for 'users'
 INFO     auditel.database.index_manager: ⏳ Waiting for indexes to be built...
+Building Indexes: 100%|██████████| 4/4 [07:52<00:00, 118.24s/idx]
 INFO     auditel.database.index_manager: ✅ Index 'idx_user_id' is now built
 INFO     auditel.database.index_manager: ✅ Index 'idx_viewing_logs_pid_group' is now built
 INFO     auditel.database.index_manager: ✅ Index 'idx_endtime_starttime_channel' is now built
 INFO     auditel.database.index_manager: ✅ Index 'idx_program_genre_endtime_starttime_user_id' is now built
 INFO     auditel.database.index_manager: 🎉 All indexes have been built successfully!
-INFO     auditel: 🎉 Import and indexing completed successfully!
-INFO     auditel: ⏱️  Data import time: 33.06 minutes
-INFO     auditel: ⏱️  Index creation time: 8.34 minutes
-INFO     auditel: ⏱️  Total time: 41.40 minutes
-INFO     auditel.database.connection: 🔌 Couchbase connections closed
+INFO     auditel: 🏁 Running benchmarks WITH indexes...
+INFO     auditel.benchmark.benchmarker: ⏱️  Query timeout set to 5.00 minutes
 INFO     auditel.benchmark.benchmarker: Benchmarker: waiting for required indexes to be online...
-INFO     auditel.benchmark.benchmarker: Index idx_endtime_starttime_channel is online
 INFO     auditel.benchmark.benchmarker: Index idx_user_id is online
+INFO     auditel.benchmark.benchmarker: Index idx_endtime_starttime_channel is online
 INFO     auditel.benchmark.benchmarker: Index idx_program_genre_endtime_starttime_user_id is online
 INFO     auditel.benchmark.benchmarker: Index idx_viewing_logs_pid_group is online
-INFO     auditel.benchmark.benchmarker: Warmup: running 2 warmup runs for q1_efficient
+INFO     auditel.benchmark.benchmarker: Warmup: running 1 warmup runs for q1_efficient
 INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q1_efficient
-INFO     auditel.benchmark.benchmarker: Warmup: running 2 warmup runs for q1_full
+INFO     auditel.benchmark.benchmarker: Warmup: running 1 warmup runs for q1_full
 INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q1_full
-INFO     auditel.benchmark.benchmarker: Warmup: running 2 warmup runs for q2
+INFO     auditel.benchmark.benchmarker: Warmup: running 1 warmup runs for q2
 INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q2
-INFO     auditel.benchmark.benchmarker: Warmup: running 2 warmup runs for q3
+INFO     auditel.benchmark.benchmarker: Warmup: running 1 warmup runs for q3
 INFO     auditel.benchmark.benchmarker: Benchmark: running 5 runs (concurrency=1) for q3
-✅ Benchmark results written to: ./bench-results/bench_results_<timestamp>.json
+INFO     auditel.benchmark.benchmarker: ✅ Benchmark results saved to: bench-results/with_indexes_bench_results_....json
+INFO     auditel.benchmark.benchmarker: ✅ Benchmark with indexes completed successfully
+INFO     auditel: 🎉 Import, indexing, and benchmarking completed successfully!
+INFO     auditel: ⏱️  Data import time: 31.73 minutes
+INFO     auditel: ⏱️  Index building time: 7.88 minutes
+INFO     auditel: ⏱️  Benchmark time: 19.42 minutes
+INFO     auditel: ⏱️  Total time: 59.03 minutes
+INFO     auditel.database.connection: 🔌 Couchbase connections closed
 ```
 
 ## 📊 Data Processing Pipeline
