@@ -429,6 +429,10 @@ sequenceDiagram
 
 ![Couchbase Database Design](imgs/UML%20Auditel.png)
 
+### Physical Design
+
+![Couchbase Physical Design](imgs/Physical%20Design%20Auditel.png)
+
 ## 🎯 Index Building & Benchmarking Strategy
 
 The application implements a **deferred index building strategy** for optimal performance:
