@@ -3,6 +3,7 @@
 import time
 from typing import Optional
 
+from .benchmark.benchmarker import Benchmarker
 from .config.settings import AppConfig
 from .database.connection import CouchbaseConnection
 from .services.health_service import HealthService
@@ -27,6 +28,7 @@ class AuditelApp:
         self.connection = CouchbaseConnection(self.config.couchbase)
         self.health_service = HealthService(self.config.couchbase)
         self.import_service = ImportService(self.config, self.connection)
+        self.benchmarker = Benchmarker(self.config)
 
     async def run(self) -> None:
         """Run the complete data import process."""
@@ -42,6 +44,7 @@ class AuditelApp:
             should_import = await self.import_service.setup_buckets()
             import_time = 0
             index_time = 0
+            benchmark_time = 0
 
             if should_import:
                 # Create deferred indexes before import
@@ -57,20 +60,53 @@ class AuditelApp:
                 await self.import_service.import_all_data()
                 import_time = time.time() - import_start_time
 
+                # Run benchmarks WITHOUT indexes
+                try:
+                    bench_time, _ = self.benchmarker.run_benchmark_without_indexes(
+                        warmup=1, runs=5, concurrency=1
+                    )
+                    benchmark_time += bench_time
+                except RuntimeError as e:
+                    self.logger.warning(f"⚠️  {e}")
+
                 # Build indexes after import
                 self.logger.info("🔨 Building indexes from imported data...")
                 index_build_start = time.time()
                 self.import_service.build_indexes()
                 index_time = time.time() - index_build_start
+
+                # Run benchmarks WITH indexes
+                bench_time, _ = self.benchmarker.run_benchmark_with_indexes(
+                    warmup=1, runs=5, concurrency=1
+                )
+                benchmark_time += bench_time
             else:
-                # Just ensure indexes exist and are built
+                # Data already exists
+                self.logger.info("📊 Data already exists, running benchmarks...")
+
+                # Run benchmarks WITHOUT indexes
+                try:
+                    bench_time, _ = self.benchmarker.run_benchmark_without_indexes(
+                        warmup=1, runs=5, concurrency=1
+                    )
+                    benchmark_time += bench_time
+                except RuntimeError as e:
+                    self.logger.warning(f"⚠️  {e}")
+
+                # Ensure indexes exist and are built
                 self.logger.info("🔍 Verifying indexes...")
                 index_start_time = time.time()
                 self.import_service.verify_indexes()
                 index_time = time.time() - index_start_time
 
+                # Run benchmarks WITH indexes
+                bench_time, _ = self.benchmarker.run_benchmark_with_indexes(
+                    warmup=1, runs=5, concurrency=1
+                )
+                benchmark_time += bench_time
+
             total_time = time.time() - total_start_time
-            self._log_completion_times(import_time, index_time, total_time)
+            self._log_completion_times(import_time, index_time, benchmark_time, total_time)
 
         except Exception as e:
             self.logger.error(f"❌ Application failed: {e}")
@@ -81,7 +117,7 @@ class AuditelApp:
             self.connection.close()
 
     def _log_completion_times(
-        self, import_time: float, index_time: float, total_time: float
+        self, import_time: float, index_time: float, benchmark_time: float, total_time: float
     ) -> None:
         """Log completion times in a readable format."""
 
@@ -91,11 +127,13 @@ class AuditelApp:
             else:
                 return f"{seconds / 60:.2f} minutes"
 
-        self.logger.info("🎉 Import and indexing completed successfully!")
+        self.logger.info("🎉 Import, indexing, and benchmarking completed successfully!")
         if import_time > 0:
             self.logger.info(f"⏱️  Data import time: {format_time(import_time)}")
         if index_time > 0:
             self.logger.info(f"⏱️  Index building time: {format_time(index_time)}")
+        if benchmark_time > 0:
+            self.logger.info(f"⏱️  Benchmark time: {format_time(benchmark_time)}")
         self.logger.info(f"⏱️  Total time: {format_time(total_time)}")
 
     def get_status(self) -> dict:

@@ -87,11 +87,12 @@ WHERE u.user_id NOT IN (
         },
     }
 
-    def __init__(self, config: Optional[AppConfig] = None):
+    def __init__(self, config: Optional[AppConfig] = None, query_timeout_seconds: int = 300):
         self.config = config or AppConfig.default()
         self.logger = logging.getLogger(__name__)
         self.connection = CouchbaseConnection(self.config.couchbase)
         self.index_manager = IndexManager(self.connection)
+        self.query_timeout_seconds = query_timeout_seconds
 
     def wait_for_indexes(self, index_names: List[str], timeout: int = 60 * 35) -> bool:
         """Wait (default 35 minutes) for given index names to be in `online` state.
@@ -125,9 +126,16 @@ WHERE u.user_id NOT IN (
 
         This ensures we measure both query execution and fetch time.
         """
-        # Run query; use execute() to obtain results and materialize
+        # Run query with custom timeout
+        from datetime import timedelta
+
+        from couchbase.options import QueryOptions as CouchbaseQueryOptions
+
         try:
-            result = self.connection.sync_cluster.query(statement)
+            result = self.connection.sync_cluster.query(
+                statement,
+                CouchbaseQueryOptions(timeout=timedelta(seconds=self.query_timeout_seconds))  # type: ignore[reportArgumentType]
+            )
         except AmbiguousTimeoutException:
             result = []
         rows = list(result)
@@ -256,16 +264,25 @@ WHERE u.user_id NOT IN (
         }
 
     def run_all_benchmarks(
-        self, warmup: int = 1, runs: int = 5, concurrency: int = 1
+        self, warmup: int = 1, runs: int = 5, concurrency: int = 1, wait_for_indexes: bool = True
     ) -> Dict[str, Dict]:
         """Run the full suite of prepared benchmarks.
 
+        Args:
+            warmup: Number of warmup runs
+            runs: Number of timed runs
+            concurrency: Parallel concurrency level
+            wait_for_indexes: If True, waits for indexes to be online before running (default: True)
+
         Steps:
-        - Ensure required indexes are online (uses IndexManager.required_indexes)
+        - Optionally ensure required indexes are online (uses IndexManager.required_indexes)
         - Run each query and return metrics
         """
-        index_names = [cfg.name for cfg in self.index_manager.required_indexes]
-        self.wait_for_indexes(index_names)
+        if wait_for_indexes:
+            index_names = [cfg.name for cfg in self.index_manager.required_indexes]
+            self.wait_for_indexes(index_names)
+        else:
+            self.logger.info("Skipping index wait - benchmarking without indexes")
 
         results = {}
         for q in ["q1_efficient", "q1_full", "q2", "q3"]:
@@ -278,3 +295,136 @@ WHERE u.user_id NOT IN (
                 results[q] = {"error": str(e)}
 
         return results
+
+    def _save_results(self, results: Dict[str, Dict], prefix: str = "") -> str:
+        """Save benchmark results to JSON file.
+
+        Args:
+            results: Benchmark results dictionary
+            prefix: Prefix for the output filename (e.g., "no_indexes_")
+
+        Returns:
+            Path to the saved benchmark results file
+        """
+        import json
+        from pathlib import Path
+
+        # Create output directory
+        output_dir = Path("./bench-results")
+        output_dir.mkdir(exist_ok=True)
+
+        # Generate filename with prefix and timestamp
+        timestamp = time.strftime("%Y%m%dT%H%M%S")
+        filename = f"{prefix}bench_results_{timestamp}.json"
+        output_path = output_dir / filename
+
+        # Save results
+        with open(output_path, "w", encoding="utf-8") as f:
+            json.dump(results, f, indent=4)
+
+        self.logger.info(f"✅ Benchmark results saved to: {output_path}")
+        return str(output_path)
+
+    def run_benchmark_without_indexes(
+        self, prefix: str = "no_indexes_", warmup: int = 1, runs: int = 5, concurrency: int = 1
+    ) -> tuple[float, str]:
+        """Run benchmarks without indexes, with proper state checking and error handling.
+
+        Args:
+            prefix: Prefix for result files (default: "no_indexes_")
+            warmup: Number of warmup runs
+            runs: Number of timed runs
+            concurrency: Parallel concurrency level
+
+        Returns:
+            Tuple of (time_spent_seconds, results_file_path)
+        """
+        self.logger.info("🏁 Checking if 'without indexes' benchmark should run...")
+
+        # Check if indexes are already built - if so, skip this benchmark
+        if self.index_manager.are_all_indexes_built():
+            self.logger.info(
+                "⏭️  Indexes are already built - skipping 'without indexes' benchmark"
+            )
+            self.logger.info(
+                "ℹ️  To run true 'no indexes' benchmarks, flush buckets or drop indexes first"
+            )
+            raise RuntimeError("Indexes already built - skipping 'without indexes' benchmark")
+
+        self.logger.info("🏁 Running benchmarks WITHOUT indexes...")
+
+        start_time = time.time()
+        try:
+            # Use longer timeout for queries without indexes (30 minutes)
+            original_timeout = self.query_timeout_seconds
+            self.query_timeout_seconds = 60 * 30
+            self.logger.info(f"⏱️  Query timeout set to {self.query_timeout_seconds / 60:.2f} minutes")
+
+            results = self.run_all_benchmarks(
+                warmup=warmup,
+                runs=runs,
+                concurrency=concurrency,
+                wait_for_indexes=False
+            )
+
+            # Restore original timeout
+            self.query_timeout_seconds = original_timeout
+
+            results_path = self._save_results(results, prefix)
+            elapsed = time.time() - start_time
+            self.logger.info("✅ Benchmark without indexes completed successfully")
+            return elapsed, results_path
+        except Exception as e:
+            elapsed = time.time() - start_time
+            self.logger.warning(f"⚠️ Benchmark without indexes failed: {e}")
+            self.logger.warning("⚠️ Continuing with workflow...")
+            return elapsed, ""
+
+    def run_benchmark_with_indexes(
+        self, prefix: str = "with_indexes_", warmup: int = 1, runs: int = 5, concurrency: int = 1
+    ) -> tuple[float, str]:
+        """Run benchmarks with indexes, ensuring they exist first.
+
+        Args:
+            prefix: Prefix for result files (default: "with_indexes_")
+            warmup: Number of warmup runs
+            runs: Number of timed runs
+            concurrency: Parallel concurrency level
+
+        Returns:
+            Tuple of (time_spent_seconds, results_file_path)
+        """
+        self.logger.info("🏁 Running benchmarks WITH indexes...")
+
+        # Verify indexes are built
+        if not self.index_manager.are_all_indexes_built():
+            self.logger.warning(
+                "⚠️ Not all indexes are built yet! Benchmarks may be slower than expected."
+            )
+
+        start_time = time.time()
+        try:
+            # Use standard timeout for queries with indexes (5 minutes)
+            original_timeout = self.query_timeout_seconds
+            self.query_timeout_seconds = 60 * 5
+            self.logger.info(f"⏱️  Query timeout set to {self.query_timeout_seconds / 60:.2f} minutes")
+
+            results = self.run_all_benchmarks(
+                warmup=warmup,
+                runs=runs,
+                concurrency=concurrency,
+                wait_for_indexes=True
+            )
+
+            # Restore original timeout
+            self.query_timeout_seconds = original_timeout
+
+            results_path = self._save_results(results, prefix)
+            elapsed = time.time() - start_time
+            self.logger.info("✅ Benchmark with indexes completed successfully")
+            return elapsed, results_path
+        except Exception as e:
+            elapsed = time.time() - start_time
+            self.logger.warning(f"⚠️ Benchmark with indexes failed: {e}")
+            self.logger.warning("⚠️ Continuing with workflow...")
+            return elapsed, ""

@@ -271,6 +271,21 @@ class IndexManager:
                 return config.bucket
         return ""
 
+    def are_all_indexes_built(self) -> bool:
+        """Check if all required indexes are built and online.
+
+        Returns:
+            True if all required indexes exist and are online, False otherwise
+        """
+        try:
+            for index_config in self.required_indexes:
+                if not self.check_index_exists_and_built(index_config.name, index_config.bucket):
+                    return False
+            return True
+        except Exception as e:
+            self.logger.warning(f"⚠️ Error checking index status: {e}")
+            return False
+
     def _log_final_index_status(
         self, index_names: List[str], built_indexes: set
     ) -> None:
