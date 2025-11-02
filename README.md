@@ -60,7 +60,10 @@ Statistics:
 
 Plan:
 
-![Q1.1-explain-plan.png](imgs/Q1.1-explain-plan.png)
+<details>
+<summary>Query Plan</summary>
+<img src="imgs/Q1.1-explain-plan.png">
+</details>
 
 #### Second solution (less efficient, but full documents returned)
 
@@ -123,7 +126,10 @@ Statistics:
 
 Plan:
 
-![Q1.2-explain-plan.png](imgs/Q1.2-explain-plan.png)
+<details>
+<summary>Query Plan</summary>
+<img src="imgs/Q1.2-explain-plan.png">
+</details>
 
 ### Q2: Find most viewed channel in time period
 
@@ -175,7 +181,10 @@ Statistics:
 
 Plan:
 
-![Q2-explain-plan.png](imgs/Q2-explain-plan.png)
+<details>
+<summary>Query Plan</summary>
+<img src="imgs/Q2-explain-plan.png">
+</details>
 
 ### Q3: Find users who didn't watch specific genre
 
@@ -240,7 +249,10 @@ Statistics:
 
 Plan:
 
-![Q3-explain-plan.png](imgs/Q3-explain-plan.png)
+<details>
+<summary>Query Plan</summary>
+<img src="imgs/Q3-explain-plan.png">
+</details>
 
 ## 🏗️ Architecture Overview
 
