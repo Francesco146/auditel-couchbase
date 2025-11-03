@@ -613,9 +613,9 @@ INFO     auditel.benchmark.benchmarker: ✅ Benchmark results saved to: bench-re
 INFO     auditel.benchmark.benchmarker: ✅ Benchmark with indexes completed successfully
 INFO     auditel: 🎉 Import, indexing, and benchmarking completed successfully!
 INFO     auditel: ⏱️  Data import time: 31.73 minutes
-INFO     auditel: ⏱️  Index building time: 7.88 minutes
+INFO     auditel: ⏱️  Index building time: 6.66 minutes
 INFO     auditel: ⏱️  Benchmark time: 19.42 minutes
-INFO     auditel: ⏱️  Total time: 59.03 minutes
+INFO     auditel: ⏱️  Total time: 57.81 minutes
 INFO     auditel.database.connection: 🔌 Couchbase connections closed
 ```
 
