@@ -18,6 +18,7 @@ class UserFamily:
 class UserPreference:
     """User preference for content."""
 
+    channel_id: int
     seconds: int
     preference: float
 
@@ -55,7 +56,7 @@ class User:
                 "fam_city_size": self.family.fam_city_size,
             },
             "preferences": [
-                {"seconds": p.seconds, "preference": p.preference}
+                {"channel_id": p.channel_id, "seconds": p.seconds, "preference": p.preference}
                 for p in self.preferences
             ],
         }

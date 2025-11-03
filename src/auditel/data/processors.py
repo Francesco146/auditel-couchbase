@@ -47,7 +47,9 @@ class UserProcessor:
             for row in reader:
                 user_id = int(row["user"])
                 preference = UserPreference(
-                    seconds=int(row["seconds"]), preference=float(row["preference"])
+                    channel_id=int(row["epg_channel_id"]),
+                    seconds=int(row["seconds"]),
+                    preference=float(row["preference"])
                 )
                 preferences.setdefault(user_id, []).append(preference)
 
